@@ -23,6 +23,12 @@ sounddevice>=0.4.6
 numpy>=1.24.0
 
 # ── HTTP / APIs ───────────────────────────────────────────────────────────────
+# curl_cffi: browser-TLS-impersonating HTTP client used by the web_search tool
+# to get past DuckDuckGo's bot fingerprint check (plain urllib gets challenged).
+# Pin >=0.17.0 — fixes the redirect-SSRF (CVE-2026-33752) and bundled-libcurl
+# advisories. Keep it updated: browser fingerprints age as detection evolves.
+curl_cffi>=0.17.0
+
 # requests: simpler HTTP client (optional, if you switch from urllib)
 # Currently not required by default code; leave commented as a convenience.
 # requests>=2.31.0

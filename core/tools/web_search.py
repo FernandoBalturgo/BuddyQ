@@ -37,6 +37,21 @@ from typing import List, Dict, Optional, Tuple
 from .base import BaseTool
 import config
 
+# curl_cffi impersonates a real browser's TLS fingerprint, which is what
+# DuckDuckGo's bot check actually inspects. Plain urllib gets the anomaly /
+# challenge page; curl_cffi does not. Optional: if the dependency is missing
+# we transparently fall back to urllib (degraded but still functional).
+try:
+    from curl_cffi import requests as _curl_requests  # type: ignore
+    _HAS_CURL_CFFI = True
+except Exception:  # pragma: no cover - exercised only when dep is absent
+    _curl_requests = None  # type: ignore
+    _HAS_CURL_CFFI = False
+
+# Browser fingerprint to present. "chrome" is the most broadly accepted;
+# add more (e.g. "chrome124", "safari17_0") here if detection tightens.
+_IMPERSONATE = "chrome"
+
 # ── HTTP settings ─────────────────────────────────────────────────────────────
 
 HEADERS = {
@@ -345,15 +360,38 @@ def _is_credible(url: str) -> bool:
         return False
 
 
+def _http_get(url: str, timeout: int) -> Optional[str]:
+    """
+    Fetch a URL and return the body as text, or None on failure.
+
+    Prefers curl_cffi with browser TLS impersonation (defeats DDG's
+    fingerprint check); falls back to urllib when curl_cffi is unavailable
+    or fails. Never raises.
+    """
+    if _HAS_CURL_CFFI:
+        try:
+            r = _curl_requests.get(url, impersonate=_IMPERSONATE, timeout=timeout)
+            if r.status_code == 200 and r.text:
+                return r.text
+            print(f"[SEARCH] curl_cffi status {r.status_code}", flush=True)
+        except Exception as e:
+            print(f"[SEARCH] curl_cffi failed: {e}", flush=True)
+        # fall through to urllib
+
+    try:
+        req = urllib.request.Request(url, headers=HEADERS)
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read().decode("utf-8", errors="ignore")
+    except Exception as e:
+        print(f"[SEARCH] HTTP failed: {e}", flush=True)
+        return None
+
+
 def _ddg_search(query: str) -> List[Dict]:
     encoded = urllib.parse.quote_plus(query)
     url = f"https://html.duckduckgo.com/html/?q={encoded}"
-    try:
-        req = urllib.request.Request(url, headers=HEADERS)
-        with urllib.request.urlopen(req, timeout=SEARCH_TIMEOUT) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
-    except Exception as e:
-        print(f"[SEARCH] DDG failed: {e}", flush=True)
+    html = _http_get(url, SEARCH_TIMEOUT)
+    if not html:
         return []
 
     snippets = re.findall(
