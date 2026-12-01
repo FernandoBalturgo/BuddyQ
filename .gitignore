@@ -11,3 +11,8 @@ env/
 # OS
 .DS_Store
 Thumbs.db
+
+# Sensitive data at rest (plaintext stores — never commit)
+sessions/
+memory/
+core/temp/
