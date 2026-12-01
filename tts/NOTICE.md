@@ -14,12 +14,13 @@ tts/
 │   └── linux/     piper + libonnxruntime.so.1.14.1 + libespeak-ng.so.1
 │                  + libpiper_phonemize.so.1 + libtashkeel_model.ort + espeak-ng-data/
 └── voices/
-    ├── default_voice.onnx
-    └── default_voice.onnx.json
+    ├── default_voice.onnx / .onnx.json        English (ljspeech) — fallback
+    └── pt_BR-edresson-low.onnx / .onnx.json   Portuguese (edresson)
 ```
 
 `core/config.py` picks `tts/bin/windows/piper.exe` on Windows and
-`tts/bin/linux/piper` on Linux, and always uses `tts/voices/default_voice.onnx`.
+`tts/bin/linux/piper` on Linux. The voice is chosen from `LANGUAGE`:
+`pt` / `pt-br` → `pt_BR-edresson-low`; every other language → `default_voice`.
 
 ## Versions
 
@@ -28,7 +29,8 @@ tts/
 | Piper | 2023.11.14-2 — https://github.com/rhasspy/piper/releases |
 | ONNX Runtime | 1.14.1 (bundled in the Piper release) |
 | eSpeak NG | 1.52.0 (library 1.52.0.1, bundled in the Piper release) |
-| Voice | `en_US-ljspeech-medium` — https://huggingface.co/rhasspy/piper-voices |
+| Voice (default) | `en_US-ljspeech-medium` — https://huggingface.co/rhasspy/piper-voices |
+| Voice (pt-BR) | `pt_BR-edresson-low` — https://huggingface.co/rhasspy/piper-voices |
 
 ## Licenses
 
@@ -48,6 +50,10 @@ tts/
 - **Voice model (`en_US-ljspeech-medium`)** — the underlying **LJSpeech** dataset
   is in the **public domain** (https://keithito.com/LJ-Speech-Dataset/), so the
   model may be redistributed freely.
+- **Voice model (`pt_BR-edresson-low`)** — trained on the **TTS-Portuguese-Corpus**
+  by Edresson Casanova, licensed **CC BY 4.0**
+  (https://github.com/Edresson/TTS-Portuguese-Corpus); redistribution with
+  attribution is permitted.
 
 ## Source offer (GPLv3 §6(b))
 

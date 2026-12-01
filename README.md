@@ -173,9 +173,11 @@ BuddyQ/
 │   ├── bin/
 │   │   ├── windows/             ← piper.exe + runtime DLLs + espeak-ng-data/
 │   │   └── linux/               ← piper + shared libraries + espeak-ng-data/
-│   ├── voices/                  ← Bundled default voice
-│   │   ├── default_voice.onnx
-│   │   └── default_voice.onnx.json
+│   ├── voices/                  ← Bundled voices (chosen by LANGUAGE)
+│   │   ├── default_voice.onnx         ← English (fallback for other languages)
+│   │   ├── default_voice.onnx.json
+│   │   ├── pt_BR-edresson-low.onnx    ← Portuguese (pt / pt-BR)
+│   │   └── pt_BR-edresson-low.onnx.json
 │   └── NOTICE.md                ← Bundled versions & licenses
 │
 ├── models/                      ← LLM files (if you run llama.cpp directly)
@@ -205,7 +207,10 @@ BuddyQ ships Piper and a default voice inside `tts/`, so text-to-speech works wi
 | `tts/bin/*/espeak-ng*` + `espeak-ng-data/` | eSpeak NG phoneme data | **GPLv3** — https://github.com/espeak-ng/espeak-ng |
 | `tts/bin/*/libtashkeel_model.ort` | Arabic diacritics model | **MIT** — https://github.com/mush42/libtashkeel |
 | `tts/bin/windows/*140.dll` | Microsoft VC++ runtime (app-local) | **Microsoft Software License Terms** (redistributable, app-local) |
-| `tts/voices/default_voice.onnx(.json)` | Default voice (LJSpeech) | **Public domain** (LJSpeech dataset) |
+| `tts/voices/default_voice.onnx(.json)` | Default voice (LJSpeech, English) | **Public domain** (LJSpeech dataset) |
+| `tts/voices/pt_BR-edresson-low.onnx(.json)` | Portuguese (pt-BR) voice | **CC BY 4.0** — https://github.com/Edresson/TTS-Portuguese-Corpus |
+
+**Voice is chosen from `LANGUAGE`** (`.env`): `pt` / `pt-br` → the bundled Brazilian voice (`pt_BR-edresson-low`); every other language → the bundled English voice (`default_voice`). No download is involved — both voices ship in `tts/voices/`.
 
 > **You can delete `tts/` if you want — but BuddyQ's TTS depends on Piper, so removing it breaks text-to-speech.** If you remove these files you must either supply your own Piper build + voice, **or** replace `core/tts_worker.py` with a different speech engine. The bundled files are not required by any other part of the app.
 >
@@ -259,9 +264,9 @@ copy .env.example .env
 
 ### Step 3 — Piper TTS (already included)
 
-Piper TTS and its default voice model are bundled with BuddyQ. No separate installation, downloads, or manual configuration are required.
+Piper TTS and its voice models are bundled with BuddyQ. No separate installation, downloads, or manual configuration are required.
 
-The bundled files live in `tts/` (`bin/windows/`, `bin/linux/`, and `voices/default_voice.onnx`). `core/config.py` selects the correct executable for your operating system automatically and resolves everything relative to the project folder, so TTS works no matter which directory you launch from.
+The bundled files live in `tts/` (`bin/windows/`, `bin/linux/`, and `voices/`). `core/config.py` selects the correct executable for your operating system and picks the voice from `LANGUAGE` (`pt`/`pt-br` → `pt_BR-edresson-low`; anything else → `default_voice`), resolving everything relative to the project folder so TTS works no matter which directory you launch from.
 
 ### Step 4 — Choose your LLM backend
 
