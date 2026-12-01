@@ -55,6 +55,8 @@ def _write_transcript(data: list):
 
 
 def _append(role: str, text: str):
+    if not _session_dir:
+        return
     with _lock:
         transcript = _read_transcript()
         transcript.append({
@@ -75,6 +77,9 @@ def _append(role: str, text: str):
 
 def _init_session():
     global _session_dir
+    if not getattr(config, "ENABLE_SESSION_LOGGING", True):
+        _session_dir = ""
+        return
     os.makedirs(config.SESSIONS_DIR, exist_ok=True)
 
     timestamp    = datetime.now().strftime("%Y-%m-%d_%H-%M")

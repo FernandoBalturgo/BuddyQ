@@ -50,8 +50,8 @@ _web_search    = WebSearchTool()
 # ============================================================================
 
 MODEL_NAME = config.MODEL_NAME
-MAX_TOKENS  = 1500  # high cap — conciseness is enforced by prompt, not token limit
-TEMPERATURE = 0.35
+MAX_TOKENS  = config.MAX_TOKENS  # high cap — conciseness is enforced by prompt, not token limit
+TEMPERATURE = config.TEMPERATURE
 
 # Disable chain-of-thought / reasoning tokens (Qwen3, DeepSeek-R1, etc.)
 # Passed as extra_body to llm — ignored silently by models that don't support it
@@ -96,7 +96,7 @@ def _build_messages(user_prompt: str) -> list:
     system_parts = [SYSTEM_PROMPT]
     system_parts.append(f"\nCurrent date and time: {now}.")
 
-    mem_block = mem.build_memory_block()
+    mem_block = mem.build_memory_block() if config.ENABLE_MEMORY else ""
     if mem_block:
         system_parts.append(f"\n{mem_block}")
 
@@ -726,15 +726,15 @@ def _process(user_text: str, tts_queue: Queue) -> str:
 
 
     # ── 5. Force web search for live data ────────────────────────────────────
-    if _needs_search(user_text):
+    if config.ENABLE_WEB_SEARCH and _needs_search(user_text):
         print("[TOOL] Force web search — live data query", flush=True)
         tool = _web_search
 
     # ── 6. Keyword-matched web search ────────────────────────────────────────
-    elif tool and tool.name == "web_search":
+    elif config.ENABLE_WEB_SEARCH and tool and tool.name == "web_search":
         print("[TOOL] Using: web_search (keyword match)", flush=True)
 
-    # ── 7. LLM decides for ambiguous queries ─────────────────────────────────
+    # ── 7. LLM decides for ambiguous queries (or search disabled) ────────────
     else:
         resp = _call_llm(user_text, tts_queue)
         _update_last(resp)
@@ -879,12 +879,19 @@ def main():
     config.validate()
 
     print("\n[2/4] Session started.", flush=True)
-    print(f"      Folder: {session.get_session_dir()}", flush=True)
-    mem_words = mem.get_word_count()
-    if mem_words:
-        print(f"      Memory: {mem_words}/{mem.MAX_WORDS} words loaded.", flush=True)
+    sess_dir = session.get_session_dir()
+    if sess_dir:
+        print(f"      Folder: {sess_dir}", flush=True)
     else:
-        print("      Memory: empty (no previous sessions).", flush=True)
+        print("      Folder: (session logging disabled)", flush=True)
+    if config.ENABLE_MEMORY:
+        mem_words = mem.get_word_count()
+        if mem_words:
+            print(f"      Memory: {mem_words}/{mem.MAX_WORDS} words loaded.", flush=True)
+        else:
+            print("      Memory: empty (no previous sessions).", flush=True)
+    else:
+        print("      Memory: disabled.", flush=True)
 
     print("\n[3/4] Starting STT worker...", flush=True)
     stt_worker.start()
@@ -937,7 +944,9 @@ def main():
         # Send full session to LLM for memory rewrite (waits up to 30s)
         with _session_lock:
             turns = list(_session_turns)
-        if turns:
+        if not config.ENABLE_MEMORY:
+            print("[MEM] Memory disabled — skipping update.", flush=True)
+        elif turns:
             print("[MEM] Updating memory from session (please wait)...", flush=True)
             mem.update_memory_on_shutdown_async(turns, llm, MODEL_NAME, _NO_THINKING)
             words = mem.get_word_count()

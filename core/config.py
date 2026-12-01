@@ -144,16 +144,105 @@ WHISPER_THREADS = 4       # match physical core count (i7-6700HQ = 4)
 # LLM
 # ============================================================================
 
-LLM_API_URL = "http://127.0.0.1:1234/v1"
+# OpenAI-compatible endpoint. Defaults to a local LM Studio server on loopback.
+# Set in .env as LLM_API_URL. Pointing this at a NON-loopback host transmits
+# your prompts, conversations and (if the vision tool is on) screenshots to
+# that remote server — see the privacy warning in validate().
+LLM_API_URL = os.environ.get("LLM_API_URL", "http://127.0.0.1:1234/v1").strip()
 
 # Main chat/text model — must match the exact id shown in LM Studio server tab
 # or at http://127.0.0.1:1234/v1/models
 # Example for llama.cpp: "qwen"  |  Example for LM Studio: "qwen3.5-4b-instruct"
-MODEL_NAME = "qwen3.5-4b-instruct"  # <-- check exact id at /v1/models and paste here
+MODEL_NAME = os.environ.get("MODEL_NAME", "qwen3.5-4b-instruct").strip()
 
 # Vision model for the screen tool — set to the same value if your main model
 # is already a VL model (e.g. Qwen3-VL), otherwise point to a separate VL model id
-VISION_MODEL_NAME = "qwen3.5-4b-instruct"  # <-- change to VL model id when you load one
+VISION_MODEL_NAME = os.environ.get("VISION_MODEL_NAME", MODEL_NAME).strip()
+
+# Generation limits (set in .env). Conciseness is enforced by the prompt, so the
+# token cap is a high safety ceiling rather than the primary length control.
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        print(f"[CONFIG] WARNING: {name} is not an integer — using {default}.", flush=True)
+        return default
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.environ.get(name, default))
+    except (TypeError, ValueError):
+        print(f"[CONFIG] WARNING: {name} is not a number — using {default}.", flush=True)
+        return default
+
+
+MAX_TOKENS  = _env_int("MAX_TOKENS", 1500)
+TEMPERATURE = _env_float("TEMPERATURE", 0.35)
+
+
+# ============================================================================
+# FEATURE TOGGLES
+# ============================================================================
+#
+# Every capability is independently switchable from .env. Tools that are off
+# are never registered, so their keywords never trigger and their code paths
+# (network calls, screen capture, file writes) never run.
+#
+# Defaults: search ON, vision OFF, everything else ON.
+
+# Web search (DuckDuckGo) — network. Default ON.
+ENABLE_WEB_SEARCH = _env_bool("ENABLE_WEB_SEARCH", True)
+
+# Screen / vision tool — captures a screenshot and sends it to the vision model.
+# Default OFF (privacy + needs a multimodal model + mss/Pillow).
+ENABLE_VISION = _env_bool("ENABLE_VISION", False)
+
+# Weather tool — Open-Meteo API (network, no key). Default ON.
+ENABLE_WEATHER = _env_bool("ENABLE_WEATHER", True)
+
+# Timer / alarm tool — local, speaks alerts via TTS. Default ON.
+ENABLE_TIMER = _env_bool("ENABLE_TIMER", True)
+
+# Notes / lists tool — local JSON file. Default ON.
+ENABLE_NOTES = _env_bool("ENABLE_NOTES", True)
+
+# Calculator tool — local, exact math + unit conversions. Default ON.
+ENABLE_CALCULATOR = _env_bool("ENABLE_CALCULATOR", True)
+
+# Date / time tool — local. Default ON.
+ENABLE_DATETIME = _env_bool("ENABLE_DATETIME", True)
+
+# System control tool — volume, apps, power, clipboard (each further gated by
+# SYSTEM_APP_MODE / CLIPBOARD_MODE / SYSTEM_ACTIONS_MODE). Default ON.
+ENABLE_SYSTEM = _env_bool("ENABLE_SYSTEM", True)
+
+# Persistent cross-session memory (LLM-compressed at shutdown). Default ON.
+ENABLE_MEMORY = _env_bool("ENABLE_MEMORY", True)
+
+# Session transcript logging to sessions/. Default ON.
+ENABLE_SESSION_LOGGING = _env_bool("ENABLE_SESSION_LOGGING", True)
+
+
+# ============================================================================
+# PRIVACY — LOOPBACK CHECK
+# ============================================================================
+
+def is_loopback_url(url: str) -> bool:
+    """
+    True when the URL host is loopback/local (127.0.0.0/8, ::1, localhost),
+    i.e. traffic never leaves this machine. False for any remote host.
+    """
+    from urllib.parse import urlparse
+    try:
+        host = (urlparse(url).hostname or "").lower()
+    except Exception:
+        return False
+    if host in ("localhost", "::1"):
+        return True
+    if host.startswith("127."):
+        return True
+    return False
 
 # ============================================================================
 # AUTO-DETECT VOICE FILE
@@ -377,10 +466,35 @@ def validate():
         print(f"[CONFIG] Voice file  : {VOICE_FILE}", flush=True)
     print(f"[CONFIG] Base dir    : {BASE_DIR}", flush=True)
     print(f"[CONFIG] HF cache    : {HF_HOME}", flush=True)
+    print(f"[CONFIG] LLM URL    : {LLM_API_URL}", flush=True)
     print(f"[CONFIG] LLM model   : {MODEL_NAME}", flush=True)
     print(f"[CONFIG] Vision model: {VISION_MODEL_NAME}", flush=True)
     print(f"[CONFIG] Language    : {LANGUAGE} ({LANGUAGE_NAME})", flush=True)
     print(f"[CONFIG] App mode    : {SYSTEM_APP_MODE}", flush=True)
     print(f"[CONFIG] Clipboard   : {CLIPBOARD_MODE}", flush=True)
     print(f"[CONFIG] Actions     : {SYSTEM_ACTIONS_MODE}", flush=True)
+
+    # ── Feature states ──────────────────────────────────────────────────────
+    def _on(flag: bool) -> str:
+        return "on" if flag else "off"
+    print(f"[CONFIG] Features    : search={_on(ENABLE_WEB_SEARCH)} "
+          f"vision={_on(ENABLE_VISION)} weather={_on(ENABLE_WEATHER)} "
+          f"timer={_on(ENABLE_TIMER)} notes={_on(ENABLE_NOTES)}", flush=True)
+    print(f"[CONFIG]             calc={_on(ENABLE_CALCULATOR)} "
+          f"datetime={_on(ENABLE_DATETIME)} system={_on(ENABLE_SYSTEM)} "
+          f"memory={_on(ENABLE_MEMORY)} "
+          f"session_log={_on(ENABLE_SESSION_LOGGING)}", flush=True)
+
+    # ── Privacy: remote endpoint warning ────────────────────────────────────
+    if not is_loopback_url(LLM_API_URL):
+        print("[CONFIG] PRIVACY WARNING: LLM_API_URL points to a NON-loopback host "
+              f"({LLM_API_URL}).", flush=True)
+        print("          Prompts, full conversations and — if ENABLE_VISION is on — "
+              "screenshots WILL be transmitted off this machine.", flush=True)
+        print("          The 'nothing leaves your machine' claim only holds for a "
+              "loopback (127.0.0.1 / localhost) endpoint.", flush=True)
+    else:
+        print("[CONFIG] Privacy    : loopback endpoint — nothing leaves this machine.",
+              flush=True)
+
     return ok

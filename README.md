@@ -48,7 +48,7 @@ Every component is modular and independently replaceable. Swap the STT engine, c
 |---|---|
 | 🎙️ **Always-on voice input** | VAD-based continuous microphone listening — records full utterances, triggers on speech, stops on natural silence |
 | 🧠 **Local LLM via LM Studio / llama.cpp** | Uses the OpenAI SDK pointed at `LLM_API_URL` — works with Qwen3.5, Qwen3-VL, Gemma, Llama, Mistral and other GGUF / LM Studio models |
-| 👀 **Screen / vision tool** | Takes a full-screen screenshot and sends it to a local vision-capable model (e.g. Qwen3-VL-4B) to describe what is on your screen, explain code, or judge whether a website looks suspicious (visually only) |
+| 👀 **Screen / vision tool** *(off by default)* | Takes a full-screen screenshot and sends it to a local vision-capable model (e.g. Qwen3-VL-4B) to describe what is on your screen, explain code, or judge whether a website looks suspicious (visually only). Enable with `ENABLE_VISION=true` |
 | 🔊 **Natural TTS** | Piper TTS — fast, clear, fully offline, real-time on CPU |
 | 🌐 **Smart web search** | Five-step DuckDuckGo pipeline: query optimiser → search with retries → fast-path regex extraction → optional page fetch → LLM summariser, with a hard 30s wall-clock limit for the entire search |
 | 🔍 **Credible source filtering** | Search results from Wikipedia, Reuters, BBC, AP, CoinGecko, and 40+ trusted domains are prioritised over random pages |
@@ -58,7 +58,7 @@ Every component is modular and independently replaceable. Swap the STT engine, c
 | 💬 **STT error recovery** | Detects garbled transcriptions and uses conversation history to infer intent — asks for clarification when genuinely unclear |
 | 🚫 **No reasoning tokens** | Thinking/chain-of-thought is disabled via `extra_body={"chat_template_kwargs": {"thinking": False}}` for both normal and web-search LLM calls — faster, more concise responses on models that support it |
 | 📁 **Session logging** | Every conversation saved as structured JSON with timestamps |
-| 🔒 **100% private** | Nothing leaves your machine (web search uses DuckDuckGo HTML interface directly; LLM/TTS/STT are local) |
+| 🔒 **100% private (loopback only)** | Nothing leaves your machine **while `LLM_API_URL` points at a loopback host** (`127.0.0.1` / `localhost`). Point it at a remote OpenAI-compatible server and prompts, conversations and (with vision on) screenshots are sent there — BuddyQ prints a startup privacy warning. Web search hits DuckDuckGo directly; STT/TTS run locally. |
 | 🧩 **Modular tools** | Each tool is its own file implementing a small `BaseTool` interface (web search, weather, system control, notes, timers, screen/vision, etc.) |
 
 <br/>
@@ -207,14 +207,16 @@ Download `piper.exe` and a voice `.onnx` + `.onnx.json` pair from the [Piper rel
 
 ### Step 4 — Choose your LLM backend
 
-BuddyQ expects an OpenAI-compatible HTTP endpoint configured via `core/config.py`:
+BuddyQ expects an OpenAI-compatible HTTP endpoint configured in `.env` (loaded at startup by `core/config.py`):
 
-```python
-# core/config.py
-LLM_API_URL        = "http://127.0.0.1:1234/v1"  # LM Studio default
-MODEL_NAME         = "qwen3.5-4b"                # main text model
-VISION_MODEL_NAME  = "qwen3-vl-4b-instruct"      # vision / screen model
+```ini
+# .env
+LLM_API_URL        = http://127.0.0.1:1234/v1   # LM Studio default (loopback)
+MODEL_NAME         = qwen3.5-4b-instruct          # main text model
+VISION_MODEL_NAME  = qwen3.5-4b-instruct          # vision / screen model
 ```
+
+> **Privacy:** the "nothing leaves your machine" guarantee holds only for a **loopback** endpoint (`127.0.0.1` / `localhost`). If you point `LLM_API_URL` at a remote server, BuddyQ prints a `PRIVACY WARNING` at startup because prompts, conversations and (with `ENABLE_VISION=true`) screenshots are transmitted off your machine.
 
 **Option A — LM Studio (recommended)**
 
@@ -246,22 +248,59 @@ start.bat
 
 ## ⚙️ Configuration
 
-```python
-# core/config.py (excerpt)
+All settings live in `.env` (parsed at startup by `core/config.py`; real environment variables win over the file).
+
+```ini
+# .env (excerpt)
 
 # ── LLM backend ───────────────────────────────────────────────
-LLM_API_URL        = "http://127.0.0.1:1234/v1"
-MODEL_NAME         = "qwen3.5-4b"
-VISION_MODEL_NAME  = "qwen3-vl-4b-instruct"
+LLM_API_URL        = http://127.0.0.1:1234/v1
+MODEL_NAME         = qwen3.5-4b-instruct
+VISION_MODEL_NAME  = qwen3.5-4b-instruct
+MAX_TOKENS         = 1500
+TEMPERATURE        = 0.35
 
-# ── Audio / STT ───────────────────────────────────────────────
+# ── Feature toggles (search ON, vision OFF, rest ON) ──────────
+ENABLE_WEB_SEARCH       = true
+ENABLE_VISION           = false
+ENABLE_WEATHER          = true
+ENABLE_TIMER            = true
+ENABLE_NOTES            = true
+ENABLE_CALCULATOR       = true
+ENABLE_DATETIME         = true
+ENABLE_SYSTEM           = true
+ENABLE_MEMORY           = true
+ENABLE_SESSION_LOGGING  = true
+```
+
+### Feature toggles
+
+Every capability is independently switchable. A tool that is off is never registered — its keywords never trigger and its code path (network, screen capture, file writes) never runs.
+
+| Toggle | Default | What it controls |
+|---|---|---|
+| `ENABLE_WEB_SEARCH` | **on** | DuckDuckGo web search (network) |
+| `ENABLE_VISION` | **off** | Screen capture + vision model (needs `mss` + `Pillow` + a multimodal model) |
+| `ENABLE_WEATHER` | on | Open-Meteo weather (network, no key) |
+| `ENABLE_TIMER` | on | Timers / alarms (local, speaks via TTS) |
+| `ENABLE_NOTES` | on | Notes and lists (local JSON) |
+| `ENABLE_CALCULATOR` | on | Exact math + unit conversions (local) |
+| `ENABLE_DATETIME` | on | Date / time (local) |
+| `ENABLE_SYSTEM` | on | Volume, apps, power, clipboard (further gated by the `*_MODE` settings) |
+| `ENABLE_MEMORY` | on | Cross-session memory (LLM-compressed at shutdown) |
+| `ENABLE_SESSION_LOGGING` | on | Transcript logging to `sessions/` |
+
+### Audio / STT tuning
+
+```ini
+# .env (these currently live in core/config.py — see the file to change them)
 SAMPLE_RATE        = 16000
 SILENCE_THRESHOLD  = 0.015
 SILENCE_DURATION   = 2.1
-MAX_RECORD_SECONDS = 45
+MAX_RECORD_SECONDS = 90
 
-WHISPER_MODEL      = "tiny"
-WHISPER_COMPUTE    = "int8"
+WHISPER_MODEL      = tiny
+WHISPER_COMPUTE    = int8
 WHISPER_THREADS    = 4
 ```
 
@@ -269,8 +308,8 @@ WHISPER_THREADS    = 4
 # core/main.py (top)
 
 MODEL_NAME  = config.MODEL_NAME
-MAX_TOKENS  = 2000
-TEMPERATURE = 0.25
+MAX_TOKENS  = config.MAX_TOKENS
+TEMPERATURE = config.TEMPERATURE
 
 _NO_THINKING = {"chat_template_kwargs": {"thinking": False}}
 
