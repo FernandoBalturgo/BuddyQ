@@ -30,6 +30,7 @@ TTS_PIPER            = os.path.join(BASE_DIR, "tts", "piper.exe")
 VOICE_DIR            = os.path.join(BASE_DIR, "tts", "voices")
 SESSIONS_DIR         = os.path.join(BASE_DIR, "sessions")
 CURRENT_SESSION_FILE = os.path.join(BASE_DIR, "sessions", "current_session.txt")
+PROMPT_DIR           = os.path.join(BASE_DIR, "prompts")
 
 # ============================================================================
 # ENV / .env LOADER (dependency-free — python-dotenv not required)
@@ -173,6 +174,71 @@ def _auto_detect_voice_file() -> str:
 VOICE_FILE = _auto_detect_voice_file()
 
 # ============================================================================
+# LANGUAGE / SYSTEM PROMPT
+# ============================================================================
+
+# Short code the user wants Buddy to speak/understand. Set in .env as LANGUAGE.
+# Examples: en, es, fr, de, it, pt, pt-br, ru, hi, zh, ja, ... (ISO 639-1 code,
+# optionally with a region suffix like -br).
+LANGUAGE = os.environ.get("LANGUAGE", "en").strip().lower()
+
+# Base code without region (e.g. "pt-br" -> "pt") for engines that only accept
+# a plain ISO 639-1 code (Whisper/faster-whisper).
+LANGUAGE_BASE = LANGUAGE.split("-")[0]
+
+# Human-readable language name inserted into the system prompt.
+# Unknown codes fall back to the code itself (e.g. "xx" -> "Xx").
+LANGUAGE_NAMES = {
+    "en": "English", "es": "Spanish", "fr": "French", "de": "German",
+    "it": "Italian", "pt": "Portuguese", "pt-br": "português brasileiro",
+    "nl": "Dutch", "ru": "Russian",
+    "uk": "Ukrainian", "pl": "Polish", "tr": "Turkish", "ar": "Arabic",
+    "hi": "Hindi", "bn": "Bengali", "zh": "Chinese", "ja": "Japanese",
+    "ko": "Korean", "vi": "Vietnamese", "th": "Thai", "id": "Indonesian",
+    "sv": "Swedish", "no": "Norwegian", "da": "Danish", "fi": "Finnish",
+    "cs": "Czech", "el": "Greek", "he": "Hebrew", "fa": "Persian",
+    "ro": "Romanian", "hu": "Hungarian", "bg": "Bulgarian", "sk": "Slovak",
+    "ca": "Catalan", "et": "Estonian", "lv": "Latvian", "lt": "Lithuanian",
+    "sl": "Slovenian", "hr": "Croatian", "sr": "Serbian", "ms": "Malay",
+    "tl": "Tagalog", "sw": "Swahili",
+}
+
+LANGUAGE_NAME = LANGUAGE_NAMES.get(LANGUAGE, LANGUAGE[:1].upper() + LANGUAGE[1:])
+
+
+def _prompt_file_for_language(code: str) -> str:
+    """
+    Pick the prompt template for a language code.
+
+    Prefers a language-specific file (prompts/default_prompt_<code>.txt) and
+    falls back to the English template (prompts/default_prompt_en.txt) so a
+    single template works for every language via the {language} placeholder.
+    """
+    specific = os.path.join(PROMPT_DIR, f"default_prompt_{code}.txt")
+    if os.path.isfile(specific):
+        return specific
+    return os.path.join(PROMPT_DIR, "default_prompt_en.txt")
+
+
+def load_system_prompt() -> str:
+    """
+    Load the system prompt template and inject the configured language name.
+
+    The template uses the literal placeholder {language} wherever the spoken
+    language is referenced. It is replaced with LANGUAGE_NAME at load time, so
+    changing LANGUAGE in .env is enough to switch languages.
+    """
+    path = _prompt_file_for_language(LANGUAGE)
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            template = fh.read()
+    except Exception as e:
+        print(f"[CONFIG] WARNING: could not read prompt file {path}: {e}", flush=True)
+        return ""
+    return template.replace("{language}", LANGUAGE_NAME)
+
+
+# ============================================================================
 # STARTUP VALIDATION
 # ============================================================================
 
@@ -190,4 +256,5 @@ def validate():
     print(f"[CONFIG] HF cache    : {HF_HOME}", flush=True)
     print(f"[CONFIG] LLM model   : {MODEL_NAME}", flush=True)
     print(f"[CONFIG] Vision model: {VISION_MODEL_NAME}", flush=True)
+    print(f"[CONFIG] Language    : {LANGUAGE} ({LANGUAGE_NAME})", flush=True)
     return ok

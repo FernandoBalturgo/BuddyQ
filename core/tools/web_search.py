@@ -35,6 +35,7 @@ import urllib.parse
 from typing import List, Dict, Optional, Tuple
 
 from .base import BaseTool
+import config
 
 # ── HTTP settings ─────────────────────────────────────────────────────────────
 
@@ -498,7 +499,7 @@ def _summarise_results(
         "Be concrete and specific: include exact numbers, names, and dates"
         " when present. If the information conflicts, say that it is mixed"
         " and give the most likely answer.\n"
-        "Length: 2–4 full sentences, plain spoken English for text‑to‑speech."
+        "Length: 2–4 full sentences, plain spoken " + config.LANGUAGE_NAME + " for text‑to‑speech."
         " No bullet points, no URLs, no source names, no lists of sites."
     )
 

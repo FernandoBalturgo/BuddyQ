@@ -184,7 +184,7 @@ def _transcribe(audio: np.ndarray):
         segments, _ = _model.transcribe(
             audio,
             beam_size=1,
-            language="en",
+            language=config.LANGUAGE_BASE,
             vad_filter=True,
         )
         text = " ".join(s.text for s in segments).strip()
