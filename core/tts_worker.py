@@ -36,6 +36,10 @@ _stopped      = False
 _input_queue: Optional[Queue]               = None
 _interrupt_event: Optional[threading.Event] = None   # wired in by main.py
 
+# When set (Discord mode), decoded audio is handed to this callable instead of
+# being played on the local speakers. Signature: sink(audio_float32_mono, rate).
+_external_sink = None
+
 IS_SPEAKING = threading.Event()   # read by stt_worker to pause mic during playback
 
 
@@ -49,17 +53,23 @@ def set_interrupt_event(event: threading.Event):
     _interrupt_event = event
 
 
+def set_external_sink(sink):
+    """
+    Route playback to an external sink instead of the local speakers.
+
+    ``sink`` is ``fn(audio: np.ndarray float32 mono, rate: int)``. Call before
+    ``start()``. Pass ``None`` to restore local speaker playback.
+    """
+    global _external_sink
+    _external_sink = sink
+
+
 # ============================================================================
 # AUDIO PLAYBACK
 # ============================================================================
 
-def _play_wav(wav_path: str):
-    """
-    Read a WAV file and play it through the default output device.
-    Plays the entire sentence in ONE sd.play() call — no chunking, no gaps.
-    Interrupt is checked every 50ms via a polling loop while audio plays.
-    """
-    # ── Read WAV ─────────────────────────────────────────────────
+def _decode_wav(wav_path: str):
+    """Read a WAV file and return (float32 mono audio, sample_rate) or (None, 0)."""
     try:
         with wave.open(wav_path, "rb") as wf:
             n_channels = wf.getnchannels()
@@ -69,13 +79,12 @@ def _play_wav(wav_path: str):
             frames     = wf.readframes(n_frames)
     except Exception as e:
         print(f"[TTS] WAV read error: {e}", flush=True)
-        return
+        return None, 0
 
     if not frames or n_frames == 0:
         print("[TTS] WAV is empty — skipping.", flush=True)
-        return
+        return None, 0
 
-    # ── Decode to float32 ────────────────────────────────────────
     if sampwidth == 2:
         audio = np.frombuffer(frames, dtype=np.int16).astype(np.float32) / 32768.0
     elif sampwidth == 4:
@@ -88,7 +97,26 @@ def _play_wav(wav_path: str):
         audio = audio.reshape(-1, 2).mean(axis=1)
 
     audio = np.clip(audio, -1.0, 1.0)
+    return audio, rate
 
+
+def _dispatch(audio: np.ndarray, rate: int, wav_path: str = None):
+    """Send decoded audio to the external sink (Discord) or local speakers."""
+    if _external_sink is not None:
+        try:
+            _external_sink(audio, rate)
+        except Exception as e:
+            print(f"[TTS] External sink error: {e}", flush=True)
+        return
+    _play_audio(audio, rate, wav_path)
+
+
+def _play_audio(audio: np.ndarray, rate: int, wav_path: str = None):
+    """
+    Play a float32 mono buffer through the default output device.
+    Plays the entire sentence in ONE sd.play() call — no chunking, no gaps.
+    Interrupt is checked every 50ms via a polling loop while audio plays.
+    """
     device = sd.default.device[1]
 
     # ── Play ─────────────────────────────────────────────────────
@@ -110,11 +138,21 @@ def _play_wav(wav_path: str):
 
     except Exception as e:
         print(f"[TTS] sd.play error: {e}", flush=True)
-        try:
-            import winsound
-            winsound.PlaySound(wav_path, winsound.SND_FILENAME)
-        except Exception as e2:
-            print(f"[TTS] winsound fallback failed: {e2}", flush=True)
+        # Fallback for systems where sounddevice playback fails (Windows).
+        if wav_path:
+            try:
+                import winsound
+                winsound.PlaySound(wav_path, winsound.SND_FILENAME)
+            except Exception as e2:
+                print(f"[TTS] winsound fallback failed: {e2}", flush=True)
+
+
+def _play_wav(wav_path: str):
+    """Decode a WAV file and route it to the active sink (local or Discord)."""
+    audio, rate = _decode_wav(wav_path)
+    if audio is None:
+        return
+    _dispatch(audio, rate, wav_path)
 
 
 # ============================================================================

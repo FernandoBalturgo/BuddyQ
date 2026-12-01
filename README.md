@@ -384,6 +384,33 @@ _ws_set_llm(llm, MODEL_NAME, _NO_THINKING)
 
 <br/>
 
+## 🎮 Discord Voice Mode
+
+BuddyQ can join a Discord voice channel and use it as its **microphone and speaker** instead of the local ones. The entire STT → tools → LLM → TTS pipeline is reused unchanged — only the audio I/O endpoints are swapped (`core/discord_voice.py`).
+
+**Enable it** in `.env`:
+
+```ini
+DISCORD_ENABLED=true
+DISCORD_TOKEN=your-bot-token        # from the Discord Developer Portal
+DISCORD_VOICE_CHANNEL_ID=           # optional: auto-join this voice channel id
+DISCORD_PREFIX=!
+```
+
+**Requirements:** the `discord.py` and `discord-ext-voice-recv` packages (with libopus) from `requirements.txt`. In Discord mode the **system and vision tools are automatically disabled** (the input is untrusted and those tools act on the host machine).
+
+**Control commands** (in a text channel the bot can see):
+
+| Command | Action |
+|---|---|
+| `!join` | Join the voice channel you are currently in |
+| `!leave` | Leave the voice channel |
+| `!stop` | Stop speaking immediately |
+
+Audio flow: Discord receive (48 kHz stereo) → downmix + resample to 16 kHz mono → the existing VAD/Whisper STT → the existing pipeline → Piper TTS → resample to 48 kHz stereo → voice client playback. The bot ignores its own voice and pauses listening while it talks, so it never transcribes itself.
+
+<br/>
+
 ## 👀 Screen / Vision Tool
 
 The screen tool lets the assistant see your current desktop:

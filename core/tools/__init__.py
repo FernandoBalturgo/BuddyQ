@@ -24,6 +24,13 @@ from .web_search import WebSearchTool
 
 def _build_tools():
     tools = []
+    # In Discord mode the input is untrusted (anyone in the voice channel), and
+    # the system / screen tools act on the HOST machine — disable them there.
+    discord_mode = getattr(config, "DISCORD_ENABLED", False)
+    if discord_mode:
+        print("[CONFIG] Discord mode: system + vision tools disabled "
+              "(untrusted input / host control).", flush=True)
+
     if config.ENABLE_DATETIME:
         tools.append(DateTimeTool())   # instant — no network
     if config.ENABLE_TIMER:
@@ -34,9 +41,9 @@ def _build_tools():
         tools.append(NotesTool())      # instant — local file
     if config.ENABLE_WEATHER:
         tools.append(WeatherTool())    # fast — dedicated API, no scraping
-    if config.ENABLE_SYSTEM:
+    if config.ENABLE_SYSTEM and not discord_mode:
         tools.append(SystemTool())     # instant — OS calls
-    if config.ENABLE_VISION:
+    if config.ENABLE_VISION and not discord_mode:
         try:
             from .screen_tool import ScreenTool  # imports mss + Pillow
             tools.append(ScreenTool())           # screenshot + vision model — slower

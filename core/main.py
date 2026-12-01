@@ -869,6 +869,85 @@ def _pipeline_loop(stt_queue: Queue, tts_queue: Queue):
 # MAIN
 # ============================================================================
 
+def _shutdown(pipeline):
+    """Stop workers, join the pipeline thread, and update memory. Shared by both
+    the local-microphone and Discord voice paths."""
+    print("\n[SHUTDOWN] Stopping...", flush=True)
+    _stopped_event.set()
+    stt_worker.stop()
+    tts_worker.stop()
+    try:
+        pipeline.join(timeout=3)
+    except KeyboardInterrupt:
+        pass
+
+    # Send full session to LLM for memory rewrite (waits up to 30s)
+    with _session_lock:
+        turns = list(_session_turns)
+    if not config.ENABLE_MEMORY:
+        print("[MEM] Memory disabled — skipping update.", flush=True)
+    elif turns:
+        print("[MEM] Updating memory from session (please wait)...", flush=True)
+        mem.update_memory_on_shutdown_async(turns, llm, MODEL_NAME, _NO_THINKING)
+        words = mem.get_word_count()
+        print(f"[MEM] Memory file: {words}/{mem.MAX_WORDS} words.", flush=True)
+    else:
+        print("[MEM] No session turns — memory unchanged.", flush=True)
+
+    print("[SHUTDOWN] Done.", flush=True)
+
+
+def _run_discord():
+    """
+    Discord voice mode.
+
+    Reuses the exact same STT -> tools -> LLM -> TTS pipeline; only the audio
+    endpoints change (Discord voice receive in, voice client playback out).
+    """
+    import discord_voice
+
+    print("\n[3/4] Starting STT worker (Discord audio source)...", flush=True)
+    discord_voice.configure()                       # register external source/sink
+    discord_voice.set_interrupt_event(_interrupt_event)
+
+    stt_worker.start()
+    tts_worker.start()
+    stt_queue = stt_worker.get_output_queue()
+    tts_queue = tts_worker.get_input_queue()
+    stt_worker.set_is_speaking_event(tts_worker.IS_SPEAKING)
+    tts_worker.set_interrupt_event(_interrupt_event)
+    _timer_mod.set_tts_queue(tts_queue)
+
+    print("\n[LLM] Checking LLM server...", flush=True)
+    try:
+        llm.models.list()
+        print("[LLM] Server reachable.", flush=True)
+    except Exception:
+        print(f"[LLM] WARNING: Could not reach {config.LLM_API_URL}", flush=True)
+        print("      Start LLM-server before joining a voice channel.", flush=True)
+
+    _stopped_event.clear()
+    pipeline = threading.Thread(
+        target=_pipeline_loop,
+        args=(stt_queue, tts_queue),
+        daemon=True,
+        name="Pipeline",
+    )
+    pipeline.start()
+
+    print("\n" + "=" * 60)
+    print("  Discord voice mode — connecting to Discord")
+    print("  Ctrl+C to quit")
+    print("=" * 60 + "\n", flush=True)
+
+    try:
+        discord_voice.run()      # blocks until the bot disconnects
+    except KeyboardInterrupt:
+        pass
+    finally:
+        _shutdown(pipeline)
+
+
 def main():
 
     print("=" * 60)
@@ -892,6 +971,11 @@ def main():
             print("      Memory: empty (no previous sessions).", flush=True)
     else:
         print("      Memory: disabled.", flush=True)
+
+    # ── Discord voice mode takes over the audio endpoints ─────────────────────
+    if config.DISCORD_ENABLED:
+        _run_discord()
+        return
 
     print("\n[3/4] Starting STT worker...", flush=True)
     stt_worker.start()
@@ -932,29 +1016,7 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        print("\n[SHUTDOWN] Stopping...", flush=True)
-        _stopped_event.set()
-        stt_worker.stop()
-        tts_worker.stop()
-        try:
-            pipeline.join(timeout=3)
-        except KeyboardInterrupt:
-            pass
-
-        # Send full session to LLM for memory rewrite (waits up to 30s)
-        with _session_lock:
-            turns = list(_session_turns)
-        if not config.ENABLE_MEMORY:
-            print("[MEM] Memory disabled — skipping update.", flush=True)
-        elif turns:
-            print("[MEM] Updating memory from session (please wait)...", flush=True)
-            mem.update_memory_on_shutdown_async(turns, llm, MODEL_NAME, _NO_THINKING)
-            words = mem.get_word_count()
-            print(f"[MEM] Memory file: {words}/{mem.MAX_WORDS} words.", flush=True)
-        else:
-            print("[MEM] No session turns — memory unchanged.", flush=True)
-
-        print("[SHUTDOWN] Done.", flush=True)
+        _shutdown(pipeline)
 
 
 if __name__ == "__main__":

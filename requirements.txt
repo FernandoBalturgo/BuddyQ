@@ -45,6 +45,14 @@ curl_cffi==0.17.0
 # No actual OpenAI account or API key needed — points to localhost
 openai==1.14.0
 
+# ── Discord Voice Mode (optional — only if DISCORD_ENABLED=true) ───────────────
+# discord.py: Discord gateway + voice client (needs PyNaCl, pulled in via [voice])
+# discord-ext-voice-recv: receive audio from a voice channel (needs libopus).
+# Both are only imported when DISCORD_ENABLED=true, so mic-only installs do not
+# need them. Keep pinned for reproducible installs.
+discord.py==2.3.2
+discord-ext-voice-recv==0.4.0
+
 # ── Screen / Vision ───────────────────────────────────────────────────────────
 # mss + pillow: screen capture and image handling in screen_tool.py
 mss==9.0.1

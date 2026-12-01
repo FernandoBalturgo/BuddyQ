@@ -26,7 +26,7 @@ import sys
 import threading
 import numpy as np
 import sounddevice as sd
-from queue import Queue
+from queue import Queue, Empty
 from typing import Optional
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,6 +42,11 @@ _stopped = False
 _output_queue: Optional[Queue] = None
 _model = None
 _is_speaking_event: Optional[threading.Event] = None
+
+# When set (Discord mode), the listen loop pulls 100 ms float32 mono chunks from
+# this queue instead of opening the microphone. The VAD / transcription logic is
+# identical either way.
+_external_source: Optional[Queue] = None
 
 # ============================================================================
 # MODEL LOADING
@@ -80,9 +85,13 @@ def _rms(data: np.ndarray) -> float:
 # LISTENING LOOP
 # ============================================================================
 
-def _listen_loop():
+def _run_state_machine(read_chunk, chunk_ms: int):
     """
-    VAD loop that records one complete utterance at a time.
+    VAD state machine shared by the microphone and Discord sources.
+
+    ``read_chunk()`` must return a float32 mono numpy array of exactly
+    ``chunk_samples`` samples, or ``None`` when no audio is available yet
+    (the loop simply skips that iteration).
 
     State machine:
         WAITING  — listening for speech to begin
@@ -94,23 +103,93 @@ def _listen_loop():
     This means Buddy waits for a full natural pause before transcribing,
     so long sentences and mid-sentence pauses are captured as one message.
     """
-    global _stopped
-
-    chunk_ms      = 100                                        # ms per chunk
-    chunk_samples = int(config.SAMPLE_RATE * chunk_ms / 1000) # samples per chunk
-
     # How many silent chunks before we consider the utterance done
-    # Uses config.SILENCE_DURATION (seconds) — default 1.5s recommended
     silence_chunks_needed = int(config.SILENCE_DURATION * 1000 / chunk_ms)
 
     # Minimum speech chunks before we bother transcribing (avoids noise blips)
     min_speech_chunks = 3   # 300ms minimum utterance
 
-    print("      Microphone listening started.", flush=True)
-
     STATE_WAITING   = 0
     STATE_RECORDING = 1
     STATE_SILENCE   = 2
+
+    state         = STATE_WAITING
+    buffer        = []       # accumulated speech audio
+    silence_count = 0
+    speech_count  = 0
+
+    while not _stopped:
+        chunk = read_chunk()
+        if chunk is None:
+            continue
+        is_loud = _rms(chunk) > config.SILENCE_THRESHOLD
+
+        # ── WAITING: look for speech to start ───────────────────
+        if state == STATE_WAITING:
+            if is_loud:
+                buffer       = [chunk]
+                speech_count = 1
+                silence_count = 0
+                state        = STATE_RECORDING
+
+        # ── RECORDING: accumulate audio ──────────────────────────
+        elif state == STATE_RECORDING:
+            buffer.append(chunk)
+
+            if is_loud:
+                speech_count  += 1
+                silence_count  = 0
+            else:
+                silence_count += 1
+                if silence_count >= silence_chunks_needed:
+                    # Pause detected — move to silence state
+                    state = STATE_SILENCE
+
+            # Hard cap to avoid endless recording
+            if len(buffer) > int(config.MAX_RECORD_SECONDS * 1000 / chunk_ms):
+                state = STATE_SILENCE
+
+        # ── SILENCE: decide whether to transcribe or resume ──────
+        elif state == STATE_SILENCE:
+            if is_loud:
+                # Speaker resumed — keep recording
+                buffer.append(chunk)
+                speech_count  += 1
+                silence_count  = 0
+                state         = STATE_RECORDING
+            else:
+                # Still silent — transcribe now
+                if speech_count >= min_speech_chunks:
+                    # Skip if TTS is currently playing
+                    if not (_is_speaking_event and _is_speaking_event.is_set()):
+                        audio = np.concatenate(buffer, axis=0).flatten()
+                        _transcribe(audio)
+
+                # Reset for next utterance
+                buffer        = []
+                speech_count  = 0
+                silence_count = 0
+                state         = STATE_WAITING
+
+
+def _listen_loop():
+    """Read audio (microphone or Discord external source) and run the VAD."""
+    chunk_ms      = 100                                        # ms per chunk
+    chunk_samples = int(config.SAMPLE_RATE * chunk_ms / 1000) # samples per chunk
+
+    if _external_source is not None:
+        print("      Discord audio source active.", flush=True)
+
+        def _read():
+            try:
+                return _external_source.get(timeout=0.5)
+            except Empty:
+                return None
+
+        _run_state_machine(_read, chunk_ms)
+        return
+
+    print("      Microphone listening started.", flush=True)
 
     with sd.InputStream(
         samplerate=config.SAMPLE_RATE,
@@ -120,62 +199,11 @@ def _listen_loop():
         device=None,
     ) as stream:
 
-        state         = STATE_WAITING
-        buffer        = []       # accumulated speech audio
-        silence_count = 0
-        speech_count  = 0
+        def _read():
+            data, _ = stream.read(chunk_samples)
+            return data.copy()
 
-        while not _stopped:
-            chunk, _ = stream.read(chunk_samples)
-            chunk    = chunk.copy()
-            is_loud  = _rms(chunk) > config.SILENCE_THRESHOLD
-
-            # ── WAITING: look for speech to start ───────────────
-            if state == STATE_WAITING:
-                if is_loud:
-                    buffer       = [chunk]
-                    speech_count = 1
-                    silence_count = 0
-                    state        = STATE_RECORDING
-
-            # ── RECORDING: accumulate audio ──────────────────────
-            elif state == STATE_RECORDING:
-                buffer.append(chunk)
-
-                if is_loud:
-                    speech_count  += 1
-                    silence_count  = 0
-                else:
-                    silence_count += 1
-                    if silence_count >= silence_chunks_needed:
-                        # Pause detected — move to silence state
-                        state = STATE_SILENCE
-
-                # Hard cap to avoid endless recording
-                if len(buffer) > int(config.MAX_RECORD_SECONDS * 1000 / chunk_ms):
-                    state = STATE_SILENCE
-
-            # ── SILENCE: decide whether to transcribe or resume ──
-            elif state == STATE_SILENCE:
-                if is_loud:
-                    # Speaker resumed — keep recording
-                    buffer.append(chunk)
-                    speech_count  += 1
-                    silence_count  = 0
-                    state         = STATE_RECORDING
-                else:
-                    # Still silent — transcribe now
-                    if speech_count >= min_speech_chunks:
-                        # Skip if TTS is currently playing
-                        if not (_is_speaking_event and _is_speaking_event.is_set()):
-                            audio = np.concatenate(buffer, axis=0).flatten()
-                            _transcribe(audio)
-
-                    # Reset for next utterance
-                    buffer        = []
-                    speech_count  = 0
-                    silence_count = 0
-                    state         = STATE_WAITING
+        _run_state_machine(_read, chunk_ms)
 
 
 def _transcribe(audio: np.ndarray):
@@ -217,6 +245,18 @@ def _transcribe(audio: np.ndarray):
 def set_is_speaking_event(event: threading.Event):
     global _is_speaking_event
     _is_speaking_event = event
+
+
+def set_external_source(source: Optional[Queue]):
+    """
+    Feed the listen loop from an external queue instead of the microphone.
+
+    ``source`` must yield float32 mono numpy arrays of exactly
+    ``SAMPLE_RATE * 0.1`` samples (100 ms). Call before ``start()``.
+    Pass ``None`` to restore microphone input.
+    """
+    global _external_source
+    _external_source = source
 
 
 def start():
