@@ -3,18 +3,20 @@ Config Module - Centralized Settings and Configuration
 
 What it does:
 Stores all configurable values for BuddyQ.
-Resolves the bundled Piper TTS executable and default voice for the host OS,
-so TTS works with no global install, no PATH entry and no runtime download.
+Resolves the bundled Piper TTS executable and the bundled voice for the host OS
+and the configured LANGUAGE, so TTS works with no global install, no PATH entry
+and no runtime download.
 
 What it reads:
-- Filesystem: tts/bin/<os>/ (bundled Piper) and tts/voices/ (bundled voice)
+- Filesystem: tts/bin/<os>/ (bundled Piper) and tts/voices/ (bundled voices)
 
 What it writes:
 - Nothing. Read-only after init.
 
 How to replace/upgrade:
 - Edit the constants section below for tuning.
-- Replace tts/voices/default_voice.onnx(.json) to swap the bundled voice.
+- Portuguese (pt*) uses tts/voices/pt_BR-edresson-low.onnx; every other language
+  uses tts/voices/default_voice.onnx. Replace either pair to swap that voice.
 """
 
 import os
@@ -33,10 +35,11 @@ CURRENT_SESSION_FILE = os.path.join(BASE_DIR, "sessions", "current_session.txt")
 PROMPT_DIR           = os.path.join(BASE_DIR, "prompts")
 
 # ── Bundled Piper TTS ───────────────────────────────────────────────────────
-# Piper and its default voice ship inside the project:
+# Piper and its voices ship inside the project:
 #   tts/bin/windows/piper.exe   (Windows, with bundled DLLs + espeak-ng-data)
 #   tts/bin/linux/piper         (Linux x86_64, with bundled shared libraries)
-#   tts/voices/default_voice.onnx(.json)
+#   tts/voices/default_voice.onnx(.json)          English (ljspeech) — fallback
+#   tts/voices/pt_BR-edresson-low.onnx(.json)     Brazilian Portuguese (edresson)
 # The executable is chosen from the host OS, so nothing has to be installed
 # globally or placed on PATH, and no download happens at runtime.
 IS_WINDOWS = os.name == "nt"
@@ -49,9 +52,13 @@ def _bundled_piper_executable() -> str:
     return os.path.join(BASE_DIR, "tts", "bin", "linux", "piper")
 
 
-TTS_PIPER  = _bundled_piper_executable()
-VOICE_FILE = os.path.join(VOICE_DIR, "default_voice.onnx")
-VOICE_JSON = os.path.join(VOICE_DIR, "default_voice.onnx.json")
+TTS_PIPER = _bundled_piper_executable()
+
+# Bundled voices. VOICE_FILE / VOICE_JSON are chosen from LANGUAGE further down.
+VOICE_DEFAULT     = os.path.join(VOICE_DIR, "default_voice.onnx")
+VOICE_DEFAULT_JSON = os.path.join(VOICE_DIR, "default_voice.onnx.json")
+VOICE_PT_BR       = os.path.join(VOICE_DIR, "pt_BR-edresson-low.onnx")
+VOICE_PT_BR_JSON  = os.path.join(VOICE_DIR, "pt_BR-edresson-low.onnx.json")
 
 # ============================================================================
 # ENV / .env LOADER (dependency-free — python-dotenv not required)
@@ -304,6 +311,19 @@ LANGUAGE_NAMES = {
 LANGUAGE_NAME = LANGUAGE_NAMES.get(LANGUAGE, LANGUAGE[:1].upper() + LANGUAGE[1:])
 
 
+# ── Voice selection (bundled, language-based) ───────────────────────────────
+# Portuguese (pt, pt-br, ...) uses the bundled Brazilian voice; every other
+# language falls back to the bundled English voice. No download is involved.
+def _select_voice():
+    """Return (onnx_path, json_path) for the configured LANGUAGE."""
+    if LANGUAGE_BASE == "pt":
+        return VOICE_PT_BR, VOICE_PT_BR_JSON
+    return VOICE_DEFAULT, VOICE_DEFAULT_JSON
+
+
+VOICE_FILE, VOICE_JSON = _select_voice()
+
+
 def _prompt_file_for_language(code: str) -> str:
     """
     Pick the prompt template for a language code.
@@ -485,6 +505,8 @@ def validate():
         ok = False
     if os.path.isfile(VOICE_FILE) and os.path.isfile(VOICE_JSON):
         print(f"[CONFIG] Voice file  : {VOICE_FILE}", flush=True)
+        print(f"[CONFIG] Voice (lang): {LANGUAGE} -> "
+              f"{os.path.basename(VOICE_FILE)}", flush=True)
 
     # Linux: the bundled executable must carry its executable bit.
     if not IS_WINDOWS and os.path.isfile(TTS_PIPER) and not os.access(TTS_PIPER, os.X_OK):

@@ -59,9 +59,15 @@ def test_default_voice_bundled():
     assert (VOICES / "default_voice.onnx.json").is_file()
 
 
-def test_voice_model_is_not_a_placeholder():
-    # A real medium-quality voice is tens of MB; guard against empty/corrupt.
+def test_ptbr_voice_bundled():
+    assert (VOICES / "pt_BR-edresson-low.onnx").is_file()
+    assert (VOICES / "pt_BR-edresson-low.onnx.json").is_file()
+
+
+def test_voice_models_are_not_placeholders():
+    # Real medium/low voices are tens of MB; guard against empty/corrupt files.
     assert (VOICES / "default_voice.onnx").stat().st_size > 1_000_000
+    assert (VOICES / "pt_BR-edresson-low.onnx").stat().st_size > 1_000_000
 
 
 def test_voice_json_is_valid_and_describes_a_model():
@@ -80,9 +86,31 @@ def test_piper_resolves_to_bundled_path_for_os(config):
     assert config.IS_WINDOWS == (os.name == "nt")
 
 
-def test_voice_paths_resolve_to_bundled_default_voice(config):
-    assert Path(config.VOICE_FILE) == VOICES / "default_voice.onnx"
-    assert Path(config.VOICE_JSON) == VOICES / "default_voice.onnx.json"
+def _load_config_with_lang(monkeypatch, lang):
+    monkeypatch.setenv("LANGUAGE", lang)
+    return _load_config()
+
+
+@pytest.mark.parametrize("lang,expected", [
+    ("en", "default_voice.onnx"),
+    ("en-US", "default_voice.onnx"),
+    ("pt-br", "pt_BR-edresson-low.onnx"),
+    ("pt", "pt_BR-edresson-low.onnx"),
+    ("fr", "default_voice.onnx"),
+    ("de", "default_voice.onnx"),
+])
+def test_voice_selection_by_language(monkeypatch, lang, expected):
+    cfg = _load_config_with_lang(monkeypatch, lang)
+    assert Path(cfg.VOICE_FILE).name == expected
+    assert Path(cfg.VOICE_JSON).name == expected + ".json"
+    # Selected voice must actually exist in the bundle.
+    assert Path(cfg.VOICE_FILE).is_file()
+    assert Path(cfg.VOICE_JSON).is_file()
+
+
+def test_voice_paths_are_absolute_and_under_base_dir(config):
+    assert Path(config.VOICE_FILE).is_absolute()
+    assert str(config.VOICE_FILE).startswith(str(ROOT))
 
 
 def test_paths_are_absolute_and_under_base_dir(config):
