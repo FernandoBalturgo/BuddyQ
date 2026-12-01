@@ -259,6 +259,35 @@ ENABLE_SESSION_LOGGING = _env_bool("ENABLE_SESSION_LOGGING", True)
 
 
 # ============================================================================
+# DISCORD VOICE MODE
+# ============================================================================
+#
+# When DISCORD_ENABLED is true, BuddyQ joins a Discord voice channel and uses it
+# as the audio source / sink instead of the local microphone and speakers.
+# The whole STT -> tools -> LLM -> TTS pipeline is reused unchanged; only the
+# audio I/O endpoints are swapped (see core/discord_voice.py).
+#
+# Requires the "discord.py" and "discord-ext-voice-recv" packages (with libopus)
+# installed, plus a bot token in DISCORD_TOKEN. Never commit the token.
+
+DISCORD_ENABLED = _env_bool("DISCORD_ENABLED", False)
+
+# Bot token from the Discord Developer Portal. Required when DISCORD_ENABLED.
+DISCORD_TOKEN = os.environ.get("DISCORD_TOKEN", "").strip()
+
+# Optional: auto-join this voice channel id (snowflake as a string) on startup.
+# If empty, the bot waits for a "!join" command in a text channel it can see.
+DISCORD_VOICE_CHANNEL_ID = os.environ.get("DISCORD_VOICE_CHANNEL_ID", "").strip()
+
+# Text command prefix used in the guild's text channels (!join, !leave, !stop).
+DISCORD_PREFIX = os.environ.get("DISCORD_PREFIX", "!").strip() or "!"
+
+# Seconds of no one speaking before the bot leaves the voice channel. 0 = never
+# auto-leave on silence (it still leaves when the channel becomes empty).
+DISCORD_IDLE_LEAVE_SECONDS = _env_int("DISCORD_IDLE_LEAVE_SECONDS", 300)
+
+
+# ============================================================================
 # PRIVACY — LOOPBACK CHECK
 # ============================================================================
 
@@ -523,6 +552,17 @@ def validate():
     print(f"[CONFIG] App mode    : {SYSTEM_APP_MODE}", flush=True)
     print(f"[CONFIG] Clipboard   : {CLIPBOARD_MODE}", flush=True)
     print(f"[CONFIG] Actions     : {SYSTEM_ACTIONS_MODE}", flush=True)
+
+    # ── Discord voice mode ──────────────────────────────────────────────────
+    if DISCORD_ENABLED:
+        tok = "set" if DISCORD_TOKEN else "MISSING"
+        print(f"[CONFIG] Discord     : enabled (token: {tok})", flush=True)
+        if not DISCORD_TOKEN:
+            print("[CONFIG] ERROR: DISCORD_ENABLED is true but DISCORD_TOKEN is "
+                  "empty — the bot cannot connect.", flush=True)
+            ok = False
+    else:
+        print("[CONFIG] Discord     : disabled (using local microphone)", flush=True)
 
     # ── Feature states ──────────────────────────────────────────────────────
     def _on(flag: bool) -> str:
