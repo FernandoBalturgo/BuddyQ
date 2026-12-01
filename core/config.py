@@ -17,6 +17,7 @@ How to replace/upgrade:
 """
 
 import os
+import re
 
 # ============================================================================
 # PATHS (all relative to T:/BuddyQ)
@@ -29,6 +30,97 @@ TTS_PIPER            = os.path.join(BASE_DIR, "tts", "piper.exe")
 VOICE_DIR            = os.path.join(BASE_DIR, "tts", "voices")
 SESSIONS_DIR         = os.path.join(BASE_DIR, "sessions")
 CURRENT_SESSION_FILE = os.path.join(BASE_DIR, "sessions", "current_session.txt")
+
+# ============================================================================
+# ENV / .env LOADER (dependency-free — python-dotenv not required)
+# ============================================================================
+
+def _load_env_file(path: str = None):
+    """
+    Minimal .env loader.
+
+    Reads KEY=VALUE lines from BASE_DIR/.env and exposes them via os.environ.
+    Existing real environment variables are NOT overwritten (env wins over file).
+    Lines starting with '#' and blank lines are ignored. Surrounding quotes on
+    values are stripped. An optional leading 'export ' is tolerated.
+    """
+    if path is None:
+        path = os.path.join(BASE_DIR, ".env")
+    if not os.path.isfile(path):
+        return
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            for raw in fh:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                if line.startswith("export "):
+                    line = line[len("export "):].strip()
+                if "=" not in line:
+                    continue
+                key, _, val = line.partition("=")
+                key = key.strip()
+                val = val.strip()
+                if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                    val = val[1:-1]
+                if key:
+                    os.environ.setdefault(key, val)
+    except Exception as e:
+        print(f"[CONFIG] WARNING: could not read .env: {e}", flush=True)
+
+
+_load_env_file()
+
+
+def _env_bool(name: str, default: bool = False) -> bool:
+    val = os.environ.get(name)
+    if val is None:
+        return default
+    return val.strip().lower() in ("1", "true", "yes", "on", "y", "t")
+
+# ============================================================================
+# WAKE WORD
+# ============================================================================
+
+# When enabled, no transcribed command is dispatched until the wake word is heard.
+WAKE_WORD_ENABLED = _env_bool("WAKE_WORD_ENABLED", False)
+
+# Phrase the user must say first. Matched case-insensitively as a whole phrase.
+WAKE_WORD = os.environ.get("WAKE_WORD", "hey buddy").strip()
+
+
+def _compile_wake_word(word: str):
+    """Compile the wake word into a case-insensitive, whole-phrase regex."""
+    if not word:
+        return None
+    parts = [re.escape(p) for p in word.split()]
+    body = r"\s+".join(parts)
+    return re.compile(rf"\b(?:{body})\b", re.IGNORECASE)
+
+
+WAKE_WORD_PATTERN = _compile_wake_word(WAKE_WORD)
+
+if WAKE_WORD_ENABLED and not WAKE_WORD_PATTERN:
+    print("[CONFIG] WARNING: WAKE_WORD_ENABLED is true but WAKE_WORD is empty "
+          "— wake word gating is effectively disabled.", flush=True)
+
+
+def match_wake_word(text: str):
+    """
+    Gate a transcribed utterance on the wake word.
+
+    Returns (matched, command):
+      - Wake word disabled      → (True, text) unchanged.
+      - Enabled and phrase found → (True, text with the wake word stripped).
+      - Enabled and phrase absent→ (False, text) — caller should ignore it.
+    """
+    if not WAKE_WORD_ENABLED or not WAKE_WORD_PATTERN:
+        return True, text
+    m = WAKE_WORD_PATTERN.search(text)
+    if not m:
+        return False, text
+    command = (text[:m.start()] + " " + text[m.end():]).strip()
+    return True, command
 
 # ============================================================================
 # AUDIO SETTINGS

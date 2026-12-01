@@ -196,8 +196,18 @@ def _transcribe(audio: np.ndarray):
     if not text or len(text.split()) < 2:
         return
 
-    session.log_user(text)
-    _output_queue.put(text)
+    # Wake word gate: when enabled, drop anything not preceded by the wake word.
+    matched, command = config.match_wake_word(text)
+    if not matched:
+        print(f"[STT] Wake word not detected — ignoring: '{text}'", flush=True)
+        return
+
+    # Nothing left after stripping the wake word (e.g. user only said the wake word)
+    if not command or len(command.split()) < 1:
+        return
+
+    session.log_user(command)
+    _output_queue.put(command)
 
 
 # ============================================================================
