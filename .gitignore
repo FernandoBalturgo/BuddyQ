@@ -16,3 +16,6 @@ Thumbs.db
 sessions/
 memory/
 core/temp/
+
+# Local secrets (bot tokens, API keys) — never commit; use .env.example instead
+.env
