@@ -32,6 +32,10 @@ numpy>=1.24.0
 # No actual OpenAI account or API key needed — points to localhost
 openai>=1.14.0
 
+# ── Testing (development only) ────────────────────────────────────────────────
+# pytest: test runner for the unit tests under tests/
+pytest>=8.0.0
+
 # ── Windows-only system integration (optional but recommended) ───────────────
 # pycaw + comtypes: for system volume control in system_tool.py
 pycaw>=20230407
