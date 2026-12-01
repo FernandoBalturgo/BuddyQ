@@ -12,27 +12,129 @@ Supported:
 """
 
 import re
+import ast
 import math
+import operator
 from .base import BaseTool
 
 
 # ── Safe math evaluator ───────────────────────────────────────────────────────
+#
+# Parses the expression with `ast` and walks the tree, allowing only numeric
+# literals, a fixed set of names/functions, and a small set of operators.
+# `eval()` is never used, so there is no sandbox to escape. Pow is bounded to
+# prevent CPU/memory exhaustion (e.g. 9**9**9), and the whole expression is
+# length-capped.
 
-_SAFE_NAMES = {
+_MAX_EXPR_LEN = 200      # characters
+_MAX_POW_EXP  = 1000     # absolute exponent magnitude
+
+_ALLOWED_BINOPS = {
+    ast.Add:      operator.add,
+    ast.Sub:      operator.sub,
+    ast.Mult:     operator.mul,
+    ast.Div:      operator.truediv,
+    ast.FloorDiv: operator.floordiv,
+    ast.Mod:      operator.mod,
+    ast.Pow:      operator.pow,
+}
+
+_ALLOWED_UNARYOPS = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+_ALLOWED_FUNCS = {
     "abs": abs, "round": round, "min": min, "max": max,
-    "sqrt": math.sqrt, "pi": math.pi, "e": math.e,
-    "sin": math.sin, "cos": math.cos, "tan": math.tan,
+    "sqrt": math.sqrt, "sin": math.sin, "cos": math.cos, "tan": math.tan,
     "log": math.log, "log10": math.log10, "pow": math.pow,
     "floor": math.floor, "ceil": math.ceil,
 }
 
+_ALLOWED_NAMES = {
+    "pi": math.pi,
+    "e": math.e,
+}
+
+
+def _eval_node(node: ast.AST):
+    if isinstance(node, ast.Expression):
+        return _eval_node(node.body)
+
+    if isinstance(node, ast.Constant):
+        if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
+            raise ValueError("unsupported constant")
+        return node.value
+
+    if isinstance(node, ast.Name):
+        if node.id in _ALLOWED_NAMES:
+            return _ALLOWED_NAMES[node.id]
+        raise ValueError(f"unsupported name: {node.id}")
+
+    if isinstance(node, ast.BinOp):
+        op = _ALLOWED_BINOPS.get(type(node.op))
+        if op is None:
+            raise ValueError("unsupported operator")
+        left  = _eval_node(node.left)
+        right = _eval_node(node.right)
+        if isinstance(node.op, ast.Pow) and abs(right) > _MAX_POW_EXP:
+            raise ValueError("exponent too large")
+        try:
+            return op(left, right)
+        except ZeroDivisionError:
+            raise ValueError("division by zero")
+        except (OverflowError, ValueError) as e:
+            raise ValueError(str(e))
+
+    if isinstance(node, ast.UnaryOp):
+        op = _ALLOWED_UNARYOPS.get(type(node.op))
+        if op is None:
+            raise ValueError("unsupported unary operator")
+        return op(_eval_node(node.operand))
+
+    if isinstance(node, ast.Call):
+        if not isinstance(node.func, ast.Name) or node.func.id not in _ALLOWED_FUNCS:
+            raise ValueError("unsupported function")
+        if node.keywords:
+            raise ValueError("keyword arguments are not allowed")
+        func = _ALLOWED_FUNCS[node.func.id]
+        args = [_eval_node(a) for a in node.args]
+        try:
+            return func(*args)
+        except ZeroDivisionError:
+            raise ValueError("division by zero")
+        except (OverflowError, ValueError) as e:
+            raise ValueError(str(e))
+
+    raise ValueError("unsupported expression")
+
+
 def _safe_eval(expr: str) -> float:
-    """Evaluate a math expression safely — no builtins, no imports."""
+    """Evaluate a math expression safely via AST walking — no eval, no builtins."""
+    if len(expr) > _MAX_EXPR_LEN:
+        raise ValueError("expression too long")
+
     try:
-        result = eval(expr, {"__builtins__": {}}, _SAFE_NAMES)  # noqa: S307
-        return float(result)
+        tree = ast.parse(expr, mode="eval")
+    except SyntaxError:
+        raise ValueError(f"Cannot evaluate: {expr}")
+
+    try:
+        result = _eval_node(tree)
+    except ValueError:
+        raise
     except Exception as e:
         raise ValueError(f"Cannot evaluate: {expr} ({e})")
+
+    try:
+        result = float(result)
+    except (TypeError, ValueError, OverflowError):
+        raise ValueError(f"Cannot evaluate: {expr}")
+
+    if math.isinf(result) or math.isnan(result):
+        raise ValueError(f"Cannot evaluate: {expr} (result is not finite)")
+
+    return result
 
 
 # ── Text → expression normaliser ─────────────────────────────────────────────
