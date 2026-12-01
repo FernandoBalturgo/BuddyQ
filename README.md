@@ -11,7 +11,7 @@
 ╚═════╝  ╚═════╝ ╚═════╝ ╚═════╝   ╚═╝    ╚══▀▀═╝
 ```
 
-**A fully local, privacy-first voice assistant — no cloud, no subscriptions.**
+**A local-first, privacy-first voice assistant — no cloud LLM, no subscriptions.**
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python)](https://python.org)
 [![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey?style=flat-square&logo=windows)](.)
@@ -22,23 +22,44 @@
 
 <br/>
 
-> *Speak. See. Search. Respond. Everything stays on your machine.*
+> *Speak. See. Search. Respond. Local by default — but it does make network requests (see [Network / external requests](#-network--external-requests)).*
 
 <br/>
 
 </div>
 
+> **⚠️ Personal changes — not the original project.** This copy contains **my own personal modifications**, made for my personal needs. They may **not** reflect the best path for the software as originally designed by the author. For the canonical, author-maintained version, see the original repository: **[jaknak13-source/BuddyQ](https://github.com/jaknak13-source/BuddyQ)**.
+
+> **⚠️ Security / AI-use warning.** I develop these extra changes **with the help of AI**. I try to take care on the security side, but I do **not** review every single line of code, so I **cannot guarantee the full safety** of this copy — I can only try my best. What I consider safe may not be safe for you or your environment. **Please do your own security review before using this software**, and never run it in a context where a mistake could cause real harm.
+
 ---
 
 ## What is BuddyQ?
 
-BuddyQ is a **fully offline, privacy-first voice assistant** that runs entirely on your local hardware. No OpenAI API key required — it talks to a local LM Studio (or llama.cpp-compatible) server over HTTP.
+BuddyQ is a **privacy-first voice assistant** that runs on your local hardware. By default it talks to a **local** LM Studio (or llama.cpp-compatible) server over HTTP — no cloud LLM account required. It is **not fully offline**, though: it makes network requests to search, weather and (on first run) model-download services, and to whatever LLM endpoint you configure. See [Network / external requests](#-network--external-requests) for the full list.
 
 It listens continuously, understands natural speech, can **see your screen via local vision models**, thinks with a local language model, searches the web for current information when needed, remembers things across sessions, and speaks back in a natural voice — all in real time on a regular laptop.
 
 Every component is modular and independently replaceable. Swap the STT engine, change the TTS voice, swap the LLM backend (LM Studio, pure llama.cpp server, or any OpenAI-compatible endpoint), or add new tools without touching the core pipeline.
 
 > **Status:** Early alpha — the core pipeline, web search, and vision tooling work, but APIs, prompts, and configs may still change.
+
+<br/>
+
+## 🌐 Network / external requests
+
+BuddyQ is **local-first, not fully offline**. Depending on your configuration and which features you enable, it makes the following external requests:
+
+| Service | When | What is sent |
+|---|---|---|
+| **LLM endpoint** (`LLM_API_URL`) | Every chat / search / vision call | Your prompts, full conversation history, and — if `ENABLE_VISION=true` — screenshots. **Local by default** (LM Studio / llama.cpp on loopback). If you set a **remote** OpenAI-compatible provider, all of this is transmitted to that provider. |
+| **DuckDuckGo** (`html.duckduckgo.com`) | Web search (`ENABLE_WEB_SEARCH=true`) | Your search query. May also fetch the result pages it summarises. |
+| **Open-Meteo** (`geocoding-api.open-meteo.com`, `api.open-meteo.com`) | Weather tool (`ENABLE_WEATHER=true`) | The location you ask about (city name / coordinates). |
+| **Hugging Face** (`huggingface.co`) | First STT run | Downloads the Whisper model into `stt/model_cache/` (faster-whisper). |
+| **Your default browser** | System tool "open \<site\>" | Opens the requested site/URL — nothing is sent by BuddyQ itself, but the browser then contacts that site. |
+| **Piper TTS** | Text-to-speech | **None** — runs locally. You download the voice files manually. |
+
+> **Privacy:** the "nothing leaves your machine" claim only holds while `LLM_API_URL` points at a **loopback** host (`127.0.0.1` / `localhost` / `::1`) **and** you accept that search/weather/model-download requests still go out. BuddyQ prints a `PRIVACY WARNING` at startup for non-loopback LLM endpoints. What counts as "safe" for you may differ from what is safe for someone else — do your own review.
 
 <br/>
 
@@ -58,7 +79,7 @@ Every component is modular and independently replaceable. Swap the STT engine, c
 | 💬 **STT error recovery** | Detects garbled transcriptions and uses conversation history to infer intent — asks for clarification when genuinely unclear |
 | 🚫 **No reasoning tokens** | Thinking/chain-of-thought is disabled via `extra_body={"chat_template_kwargs": {"thinking": False}}` for both normal and web-search LLM calls — faster, more concise responses on models that support it |
 | 📁 **Session logging** | Every conversation saved as structured JSON with timestamps |
-| 🔒 **100% private (loopback only)** | Nothing leaves your machine **while `LLM_API_URL` points at a loopback host** (`127.0.0.1` / `localhost`). Point it at a remote OpenAI-compatible server and prompts, conversations and (with vision on) screenshots are sent there — BuddyQ prints a startup privacy warning. Web search hits DuckDuckGo directly; STT/TTS run locally. |
+| 🔒 **Local-first privacy (not fully offline)** | LLM traffic stays on your machine **while `LLM_API_URL` points at a loopback host** (`127.0.0.1` / `localhost`). Point it at a remote OpenAI-compatible server and prompts, conversations and (with vision on) screenshots are sent there — BuddyQ prints a startup privacy warning. Web search hits DuckDuckGo, weather hits Open-Meteo, and the first STT run downloads a Whisper model from Hugging Face. STT/TTS run locally. See [Network / external requests](#-network--external-requests). |
 | 🧩 **Modular tools** | Each tool is its own file implementing a small `BaseTool` interface (web search, weather, system control, notes, timers, screen/vision, etc.) |
 
 <br/>
@@ -201,6 +222,16 @@ stt\venv\Scripts\python.exe -m pip install --upgrade pip
 stt\venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
+> All dependencies in `requirements.txt` are **pinned to exact versions** for reproducible installs. Bump them deliberately and re-test.
+
+### Step 2b — Create your `.env`
+
+```powershell
+copy .env.example .env
+```
+
+`.env` holds your LLM endpoint, model names and feature toggles. `.env.example` is a safe template — edit the copy for your setup. If you use a real provider that needs an API key, set `LLM_API_KEY` there (never hardcode it in source).
+
 ### Step 3 — Download Piper TTS
 
 Download `piper.exe` and a voice `.onnx` + `.onnx.json` pair from the [Piper releases page](https://github.com/rhasspy/piper/releases) and place them into `tts\voices\`.
@@ -212,6 +243,7 @@ BuddyQ expects an OpenAI-compatible HTTP endpoint configured in `.env` (loaded a
 ```ini
 # .env
 LLM_API_URL        = http://127.0.0.1:1234/v1   # LM Studio default (loopback)
+LLM_API_KEY        = no-key-needed              # placeholder for local servers
 MODEL_NAME         = qwen3.5-4b-instruct          # main text model
 VISION_MODEL_NAME  = qwen3.5-4b-instruct          # vision / screen model
 ```
@@ -255,6 +287,7 @@ All settings live in `.env` (parsed at startup by `core/config.py`; real environ
 
 # ── LLM backend ───────────────────────────────────────────────
 LLM_API_URL        = http://127.0.0.1:1234/v1
+LLM_API_KEY        = no-key-needed
 MODEL_NAME         = qwen3.5-4b-instruct
 VISION_MODEL_NAME  = qwen3.5-4b-instruct
 MAX_TOKENS         = 1500
@@ -447,6 +480,14 @@ Fork, create a branch, commit, and open a PR. Good first issues:
 - Performance improvements for screen / vision and search.
 - Extended credible-domain list.
 - Cross-platform audio support.
+
+<br/>
+
+## 🙏 Credits
+
+BuddyQ was created by **[jaknak13-source](https://github.com/jaknak13-source)** — original author and maintainer of the project. This repository is a personal copy with my own modifications; all credit for the original design and implementation goes to the author.
+
+- Original project: **https://github.com/jaknak13-source/BuddyQ**
 
 <br/>
 
