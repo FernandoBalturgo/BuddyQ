@@ -3,34 +3,55 @@ Config Module - Centralized Settings and Configuration
 
 What it does:
 Stores all configurable values for BuddyQ.
-Auto-detects voice file at runtime so no hardcoded filenames needed.
+Resolves the bundled Piper TTS executable and default voice for the host OS,
+so TTS works with no global install, no PATH entry and no runtime download.
 
 What it reads:
-- Filesystem: tts/voices/ for .onnx files
+- Filesystem: tts/bin/<os>/ (bundled Piper) and tts/voices/ (bundled voice)
 
 What it writes:
 - Nothing. Read-only after init.
 
 How to replace/upgrade:
 - Edit the constants section below for tuning.
-- Drop a new .onnx voice into tts/voices/ and it will be picked up automatically.
+- Replace tts/voices/default_voice.onnx(.json) to swap the bundled voice.
 """
 
 import os
 import re
 
 # ============================================================================
-# PATHS (all relative to T:/BuddyQ)
+# PATHS (all resolved from this file's location — never the current directory)
 # ============================================================================
 
 BASE_DIR             = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TEMP_DIR             = os.path.join(BASE_DIR, "core", "temp")
 HF_HOME              = os.path.join(BASE_DIR, "stt", "model_cache")
-TTS_PIPER            = os.path.join(BASE_DIR, "tts", "piper.exe")
 VOICE_DIR            = os.path.join(BASE_DIR, "tts", "voices")
 SESSIONS_DIR         = os.path.join(BASE_DIR, "sessions")
 CURRENT_SESSION_FILE = os.path.join(BASE_DIR, "sessions", "current_session.txt")
 PROMPT_DIR           = os.path.join(BASE_DIR, "prompts")
+
+# ── Bundled Piper TTS ───────────────────────────────────────────────────────
+# Piper and its default voice ship inside the project:
+#   tts/bin/windows/piper.exe   (Windows, with bundled DLLs + espeak-ng-data)
+#   tts/bin/linux/piper         (Linux x86_64, with bundled shared libraries)
+#   tts/voices/default_voice.onnx(.json)
+# The executable is chosen from the host OS, so nothing has to be installed
+# globally or placed on PATH, and no download happens at runtime.
+IS_WINDOWS = os.name == "nt"
+
+
+def _bundled_piper_executable() -> str:
+    """Path to the Piper executable bundled for the current operating system."""
+    if IS_WINDOWS:
+        return os.path.join(BASE_DIR, "tts", "bin", "windows", "piper.exe")
+    return os.path.join(BASE_DIR, "tts", "bin", "linux", "piper")
+
+
+TTS_PIPER  = _bundled_piper_executable()
+VOICE_FILE = os.path.join(VOICE_DIR, "default_voice.onnx")
+VOICE_JSON = os.path.join(VOICE_DIR, "default_voice.onnx.json")
 
 # ============================================================================
 # ENV / .env LOADER (dependency-free — python-dotenv not required)
@@ -251,24 +272,6 @@ def is_loopback_url(url: str) -> bool:
     return False
 
 # ============================================================================
-# AUTO-DETECT VOICE FILE
-# ============================================================================
-
-def _auto_detect_voice_file() -> str:
-    # Return path to first .onnx file found in voices/. Prefers 'lessac'.
-    if not os.path.isdir(VOICE_DIR):
-        return ""
-    onnx = [f for f in os.listdir(VOICE_DIR) if f.endswith(".onnx")]
-    if not onnx:
-        return ""
-    for f in onnx:
-        if "lessac" in f.lower():
-            return os.path.join(VOICE_DIR, f)
-    return os.path.join(VOICE_DIR, sorted(onnx)[0])
-
-VOICE_FILE = _auto_detect_voice_file()
-
-# ============================================================================
 # LANGUAGE / SYSTEM PROMPT
 # ============================================================================
 
@@ -462,14 +465,33 @@ if SYSTEM_ACTIONS_MODE not in _VALID_ACTIONS_MODES:
 
 def validate():
     ok = True
+
+    # ── Bundled Piper TTS ───────────────────────────────────────────────────
+    # Everything ships inside the project — nothing to install or download.
     if not os.path.isfile(TTS_PIPER):
-        print(f"[CONFIG] WARNING: piper.exe not found at {TTS_PIPER}", flush=True)
-        ok = False
-    if not VOICE_FILE:
-        print(f"[CONFIG] WARNING: no .onnx voice file found in {VOICE_DIR}", flush=True)
+        print(f"[CONFIG] ERROR: bundled Piper executable not found: {TTS_PIPER}",
+              flush=True)
         ok = False
     else:
+        print(f"[CONFIG] Piper exe   : {TTS_PIPER}", flush=True)
+
+    if not os.path.isfile(VOICE_FILE):
+        print(f"[CONFIG] ERROR: bundled voice model not found: {VOICE_FILE}",
+              flush=True)
+        ok = False
+    if not os.path.isfile(VOICE_JSON):
+        print(f"[CONFIG] ERROR: bundled voice config not found: {VOICE_JSON}",
+              flush=True)
+        ok = False
+    if os.path.isfile(VOICE_FILE) and os.path.isfile(VOICE_JSON):
         print(f"[CONFIG] Voice file  : {VOICE_FILE}", flush=True)
+
+    # Linux: the bundled executable must carry its executable bit.
+    if not IS_WINDOWS and os.path.isfile(TTS_PIPER) and not os.access(TTS_PIPER, os.X_OK):
+        print(f"[CONFIG] ERROR: {TTS_PIPER} is not executable — "
+              f"run: chmod +x \"{TTS_PIPER}\"", flush=True)
+        ok = False
+
     print(f"[CONFIG] Base dir    : {BASE_DIR}", flush=True)
     print(f"[CONFIG] HF cache    : {HF_HOME}", flush=True)
     print(f"[CONFIG] LLM URL    : {LLM_API_URL}", flush=True)

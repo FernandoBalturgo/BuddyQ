@@ -7,15 +7,17 @@ echo ===========================================================================
 echo.
 
 REM ----------------------------------------------------------------------
-REM 0) Change to BuddyQ root folder so core\main.py exists
+REM 0) Change to the BuddyQ root folder (where this script lives),
+REM    so it works from any directory, shortcut or Explorer double-click.
 REM ----------------------------------------------------------------------
-cd /d T:\BuddyQ
+cd /d "%~dp0"
 
 REM ----------------------------------------------------------------------
-REM 1) Choose ONE Python interpreter for everything (STT + main)
-REM    Here we use T:\pytorch\python.exe
+REM 1) Choose ONE Python interpreter for everything (STT + main).
+REM    Falls back to "python" on PATH if the configured one is missing.
 REM ----------------------------------------------------------------------
 set "PYTHON_EXE=T:\pytorch\python.exe"
+if not exist "%PYTHON_EXE%" set "PYTHON_EXE=python"
 
 REM Quick sanity check
 "%PYTHON_EXE%" -c "import sys; print('Using Python:', sys.executable)" 2>nul
@@ -49,9 +51,9 @@ echo.
 REM ----------------------------------------------------------------------
 REM 3) Set environment variables
 REM ----------------------------------------------------------------------
-set "HF_HOME=T:\BuddyQ\stt\model_cache"
+set "HF_HOME=%~dp0stt\model_cache"
 set "HF_HUB_DISABLE_SYMLINKS_WARNING=1"
-set "PYTHONPATH=T:\BuddyQ\core"
+set "PYTHONPATH=%~dp0core"
 
 echo [2/3] Configuration set
 echo.

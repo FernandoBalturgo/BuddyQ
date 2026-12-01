@@ -14,7 +14,7 @@
 **A local-first, privacy-first voice assistant — no cloud LLM, no subscriptions.**
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue?style=flat-square&logo=python)](https://python.org)
-[![Platform](https://img.shields.io/badge/Platform-Windows-lightgrey?style=flat-square&logo=windows)](.)
+[![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux-lightgrey?style=flat-square&logo=linux)](.)
 [![Backend](https://img.shields.io/badge/Backend-LM%20Studio%20%2F%20llama.cpp-green?style=flat-square)](https://lmstudio.ai)
 [![STT](https://img.shields.io/badge/STT-faster--whisper-orange?style=flat-square)](https://github.com/SYSTRAN/faster-whisper)
 [![TTS](https://img.shields.io/badge/TTS-Piper-purple?style=flat-square)](https://github.com/rhasspy/piper)
@@ -57,7 +57,7 @@ BuddyQ is **local-first, not fully offline**. Depending on your configuration an
 | **Open-Meteo** (`geocoding-api.open-meteo.com`, `api.open-meteo.com`) | Weather tool (`ENABLE_WEATHER=true`) | The location you ask about (city name / coordinates). |
 | **Hugging Face** (`huggingface.co`) | First STT run | Downloads the Whisper model into `stt/model_cache/` (faster-whisper). |
 | **Your default browser** | System tool "open \<site\>" | Opens the requested site/URL — nothing is sent by BuddyQ itself, but the browser then contacts that site. |
-| **Piper TTS** | Text-to-speech | **None** — runs locally. You download the voice files manually. |
+| **Piper TTS** | Text-to-speech | **None** — runs locally. Piper and the default voice are bundled in `tts/`; no download is needed. |
 
 > **Privacy:** the "nothing leaves your machine" claim only holds while `LLM_API_URL` points at a **loopback** host (`127.0.0.1` / `localhost` / `::1`) **and** you accept that search/weather/model-download requests still go out. BuddyQ prints a `PRIVACY WARNING` at startup for non-loopback LLM endpoints. What counts as "safe" for you may differ from what is safe for someone else — do your own review.
 
@@ -169,9 +169,14 @@ BuddyQ/
 │   ├── venv/                    ← Python virtual environment
 │   └── model_cache/             ← Whisper model files (auto-downloaded on first run)
 │
-├── tts/                         ← TTS binaries and voices
-│   ├── piper.exe                ← Piper TTS executable
-│   └── voices/                  ← Voice model files (.onnx + .onnx.json)
+├── tts/                         ← Bundled Piper TTS (no install needed)
+│   ├── bin/
+│   │   ├── windows/             ← piper.exe + runtime DLLs + espeak-ng-data/
+│   │   └── linux/               ← piper + shared libraries + espeak-ng-data/
+│   ├── voices/                  ← Bundled default voice
+│   │   ├── default_voice.onnx
+│   │   └── default_voice.onnx.json
+│   └── NOTICE.md                ← Bundled versions & licenses
 │
 ├── models/                      ← LLM files (if you run llama.cpp directly)
 │   ├── llama-server.exe         ← (optional) llama.cpp server binary
@@ -188,6 +193,26 @@ BuddyQ/
 
 <br/>
 
+## 🧩 Bundled TTS components & licenses
+
+BuddyQ ships Piper and a default voice inside `tts/`, so text-to-speech works with **no install and no network**. These are **external third-party files**, and each comes with its own license:
+
+| File(s) | What it is | License |
+|---|---|---|
+| `tts/bin/*/piper[.exe]` | Piper TTS engine | **MIT** — https://github.com/rhasspy/piper |
+| `tts/bin/*/piper_phonemize*` | Piper phonemizer | **MIT** — https://github.com/rhasspy/piper-phonemize |
+| `tts/bin/*/onnxruntime*` | ONNX Runtime (inference) | **MIT** — https://github.com/microsoft/onnxruntime |
+| `tts/bin/*/espeak-ng*` + `espeak-ng-data/` | eSpeak NG phoneme data | **GPLv3** — https://github.com/espeak-ng/espeak-ng |
+| `tts/bin/*/libtashkeel_model.ort` | Arabic diacritics model | **MIT** — https://github.com/mush42/libtashkeel |
+| `tts/bin/windows/*140.dll` | Microsoft VC++ runtime (app-local) | **Microsoft Software License Terms** (redistributable, app-local) |
+| `tts/voices/default_voice.onnx(.json)` | Default voice (LJSpeech) | **Public domain** (LJSpeech dataset) |
+
+> **You can delete `tts/` if you want — but BuddyQ's TTS depends on Piper, so removing it breaks text-to-speech.** If you remove these files you must either supply your own Piper build + voice, **or** replace `core/tts_worker.py` with a different speech engine. The bundled files are not required by any other part of the app.
+>
+> These components are **not covered by BuddyQ's MIT license** — they keep their own licenses above. Full details, including the GPLv3 source offer for eSpeak NG, are in [`tts/NOTICE.md`](tts/NOTICE.md).
+
+<br/>
+
 ## 🖥️ Hardware Requirements
 
 BuddyQ is designed to run on everyday laptops. A discrete GPU (e.g. GTX 1660) helps a lot for larger vision models in LM Studio, but CPU-only still works with small models.
@@ -198,7 +223,7 @@ BuddyQ is designed to run on everyday laptops. A discrete GPU (e.g. GTX 1660) he
 | RAM | 8 GB | 16 GB |
 | Storage | 5 GB free | 10 GB free |
 | GPU | Not required | 6 GB+ VRAM if you want fast vision (Qwen3-VL-4B, etc.) |
-| OS | Windows 10/11 | Windows 10/11 |
+| OS | Windows 10/11 or Linux x86_64 | Windows 10/11 or Linux x86_64 |
 | Microphone | Any USB or built-in | Headset for best STT accuracy |
 
 > Tested on: Intel i7-6700HQ · 16 GB RAM · GTX 1660 · Windows 11 · LM Studio with Qwen3.5-4B and Qwen3-VL-4B.
@@ -232,9 +257,11 @@ copy .env.example .env
 
 `.env` holds your LLM endpoint, model names and feature toggles. `.env.example` is a safe template — edit the copy for your setup. If you use a real provider that needs an API key, set `LLM_API_KEY` there (never hardcode it in source).
 
-### Step 3 — Download Piper TTS
+### Step 3 — Piper TTS (already included)
 
-Download `piper.exe` and a voice `.onnx` + `.onnx.json` pair from the [Piper releases page](https://github.com/rhasspy/piper/releases) and place them into `tts\voices\`.
+Piper TTS and its default voice model are bundled with BuddyQ. No separate installation, downloads, or manual configuration are required.
+
+The bundled files live in `tts/` (`bin/windows/`, `bin/linux/`, and `voices/default_voice.onnx`). `core/config.py` selects the correct executable for your operating system automatically and resolves everything relative to the project folder, so TTS works no matter which directory you launch from.
 
 ### Step 4 — Choose your LLM backend
 
@@ -445,7 +472,9 @@ Create `core/tools/my_tool.py` implementing `BaseTool`, then register it in `cor
 
 | Symptom | Fix |
 |---|---|
-| No audio output | Check Windows default audio device and Piper logs |
+| No audio output | Check the default audio device and Piper logs |
+| Linux: "piper is not executable" | Run `chmod +x tts/bin/linux/piper` once (see `tts/NOTICE.md`) |
+| Linux: missing shared library | Ensure the bundled `tts/bin/linux/*.so*` files are present and readable |
 | Model not found / 404 | Verify `LLM_API_URL` and `MODEL_NAME` against LM Studio server logs |
 | Vision very slow | Downscale screenshots in `screen_tool.py` and keep LM Studio context length reasonable (e.g. 8k–12k) |
 | Search too slow | DDG and summariser have hard timeouts; ensure network is OK and reduce `MAX_TOTAL_SECS` if desired |
@@ -466,7 +495,8 @@ Create `core/tools/my_tool.py` implementing `BaseTool`, then register it in `cor
 - [ ] Calendar and reminders tool
 - [ ] Smart home / Home Assistant integration
 - [ ] Multi-language STT and TTS
-- [ ] Linux and macOS support
+- [x] Linux support (bundled Piper binary for x86_64)
+- [ ] macOS support
 - [ ] Simple GUI / tray icon
 - [ ] Possible robotics application / mobile assistant
 

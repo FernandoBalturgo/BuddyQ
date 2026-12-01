@@ -11,6 +11,10 @@
 #
 # All dependencies are pinned to exact versions for reproducible, auditable
 # installs (supply-chain safety). Bump deliberately and re-test.
+#
+# NOTE: Piper TTS is NOT a pip package here — the Piper executable and its
+# default voice are bundled in tts/ (see tts/NOTICE.md). No extra install,
+# download, or PATH entry is required for text-to-speech.
 # ============================================================================
 
 # ── Speech-to-Text ────────────────────────────────────────────────────────────
