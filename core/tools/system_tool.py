@@ -17,6 +17,7 @@ Falls back to nircmd if pycaw is unavailable (optional third-party tool).
 import re
 import os
 import subprocess
+import config
 from .base import BaseTool
 
 
@@ -86,50 +87,43 @@ def _mute(mute: bool) -> str:
 
 # ── App launcher ──────────────────────────────────────────────────────────────
 
-_APP_MAP = {
-    "chrome":       "chrome.exe",
-    "google chrome":"chrome.exe",
-    "firefox":      "firefox.exe",
-    "edge":         "msedge.exe",
-    "microsoft edge":"msedge.exe",
-    "notepad":      "notepad.exe",
-    "calculator":   "calc.exe",
-    "calendar":     "outlookcal:",         # opens calendar in browser/app
-    "explorer":     "explorer.exe",
-    "file explorer":"explorer.exe",
-    "task manager": "taskmgr.exe",
-    "word":         "winword.exe",
-    "excel":        "excel.exe",
-    "powerpoint":   "powerpnt.exe",
-    "outlook":      "outlook.exe",
-    "vs code":      "code.exe",
-    "visual studio code": "code.exe",
-    "spotify":      "spotify.exe",
-    "discord":      "discord.exe",
-    "steam":        "steam.exe",
-    "paint":        "mspaint.exe",
-    "snipping tool":"snippingtool.exe",
-    "settings":     "ms-settings:",
-    "control panel":"control.exe",
-    "terminal":     "wt.exe",
-    "cmd":          "cmd.exe",
-    "powershell":   "powershell.exe",
-}
-
 def _open_app(name: str) -> str:
-    app = _APP_MAP.get(name.lower().strip())
-    if not app:
-        # Try direct execution as a guess
+    mode = config.SYSTEM_APP_MODE
+
+    # Mode 1 (default): nothing is ever opened or run.
+    if mode == "blocked":
+        return ("App launching is disabled (SYSTEM_APP_MODE=blocked). "
+                "Nothing was opened.")
+
+    key = name.lower().strip()
+    app = config.SYSTEM_APP_WHITELIST.get(key)
+
+    if app is None:
+        # Mode 2: only whitelisted names are allowed, no raw fallback.
+        if mode == "whitelist":
+            return f"'{name}' is not on the app whitelist — refused."
+        # Mode 3 (opt-in, dangerous): raw fallback to the spoken value.
         app = name.strip()
+
     try:
         os.startfile(app)
         return f"Opening {name}."
     except Exception:
-        try:
-            subprocess.Popen(["start", "", app], shell=True)
-            return f"Opening {name}."
-        except Exception as e:
-            return f"Could not open {name}: {e}"
+        # The shell fallback only exists in the opt-in "shell" mode.
+        if mode == "shell":
+            try:
+                subprocess.Popen(["start", "", app], shell=True)
+                return f"Opening {name}."
+            except Exception as e:
+                return f"Could not open {name}: {e}"
+        return f"Could not open {name}."
+
+
+# ── System actions (power / screen) ───────────────────────────────────────────
+
+def _actions_denied(action: str) -> str:
+    return (f"System action '{action}' is disabled "
+            f"(SYSTEM_ACTIONS_MODE={config.SYSTEM_ACTIONS_MODE}).")
 
 
 # ── Clipboard ─────────────────────────────────────────────────────────────────
@@ -214,35 +208,54 @@ class SystemTool(BaseTool):
             return _get_volume()
 
         # ── Power / screen ────────────────────────────────────────────────────
-        if re.search(r'\bshut\s*down\b|\bpower\s+off\b', text):
-            subprocess.Popen("shutdown /s /t 30", shell=True)
-            return "Shutting down in 30 seconds. Say 'cancel shutdown' to abort."
-
+        # "cancel shutdown" must be checked before "shutdown" (it contains it).
         if re.search(r'\bcancel\s+shutdown\b', text):
+            if config.SYSTEM_ACTIONS_MODE == "blocked":
+                return _actions_denied("cancel shutdown")
             subprocess.Popen("shutdown /a", shell=True)
             return "Shutdown cancelled."
 
+        if re.search(r'\bshut\s*down\b|\bpower\s+off\b', text):
+            if config.SYSTEM_ACTIONS_MODE != "full":
+                return _actions_denied("shutdown")
+            subprocess.Popen("shutdown /s /t 30", shell=True)
+            return "Shutting down in 30 seconds. Say 'cancel shutdown' to abort."
+
         if re.search(r'\brestart\b|\breboot\b', text):
+            if config.SYSTEM_ACTIONS_MODE != "full":
+                return _actions_denied("restart")
             subprocess.Popen("shutdown /r /t 30", shell=True)
             return "Restarting in 30 seconds."
 
         if re.search(r'\bsleep\b|\bhibernate\b', text):
+            if config.SYSTEM_ACTIONS_MODE == "blocked":
+                return _actions_denied("sleep")
             subprocess.Popen("rundll32.exe powrprof.dll,SetSuspendState 0,1,0", shell=True)
             return "Going to sleep."
 
         if re.search(r'\block\b.*\bscreen\b|\block\s+(?:the\s+)?(?:pc|computer|screen)\b', text):
+            if config.SYSTEM_ACTIONS_MODE == "blocked":
+                return _actions_denied("lock screen")
             subprocess.Popen("rundll32.exe user32.dll,LockWorkStation", shell=True)
             return "Screen locked."
 
         if re.search(r'\b(turn\s+off|blank)\s+(?:the\s+)?screen\b', text):
+            if config.SYSTEM_ACTIONS_MODE == "blocked":
+                return _actions_denied("turn off screen")
             subprocess.Popen('powershell -command "(Add-Type -MemberDefinition \'[DllImport(\\"user32.dll\\")] public static extern int SendMessage(int hWnd, int hMsg, int wParam, int lParam);\' -Name Win32 -PassThru)::SendMessage(-1, 0x0112, 0xF170, 2)"', shell=True)
             return "Screen turned off."
 
         # ── Clipboard ─────────────────────────────────────────────────────────
         if re.search(r'\bclipboard\b|\bwhat.?s\s+copied\b', text):
+            if config.CLIPBOARD_MODE in ("blocked", "write"):
+                return ("Clipboard reading is disabled "
+                        f"(CLIPBOARD_MODE={config.CLIPBOARD_MODE}).")
             return _get_clipboard()
 
         if re.search(r'\bcopy\s+that\b|\bsave\s+that\s+to\s+clipboard\b', text):
+            if config.CLIPBOARD_MODE in ("blocked", "read"):
+                return ("Clipboard writing is disabled "
+                        f"(CLIPBOARD_MODE={config.CLIPBOARD_MODE}).")
             if self.last_response:
                 return _set_clipboard(self.last_response)
             return "There is nothing recent to copy."
@@ -254,9 +267,16 @@ class SystemTool(BaseTool):
         )
         if m:
             app_name = m.group(1).strip()
-            # If it looks like a URL, open in browser
+            # Mode 1 (default): app launching fully off — refuse URLs too.
+            if config.SYSTEM_APP_MODE == "blocked":
+                return ("App launching is disabled (SYSTEM_APP_MODE=blocked). "
+                        "Nothing was opened.")
+            # If it looks like a URL, open in browser.
+            # Only a real http(s):// scheme is used verbatim; anything else gets
+            # an https:// prefix so a bare filename (e.g. "httpcalc.lnk") is
+            # treated as a URL, never passed to os.startfile as a local file.
             if re.search(r'\.\w{2,}', app_name) or 'www.' in app_name:
-                url = app_name if app_name.startswith('http') else 'https://' + app_name
+                url = app_name if re.match(r'https?://', app_name, re.I) else 'https://' + app_name
                 try:
                     import webbrowser
                     webbrowser.open(url)

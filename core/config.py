@@ -239,6 +239,129 @@ def load_system_prompt() -> str:
 
 
 # ============================================================================
+# SYSTEM TOOL SAFETY — APP LAUNCHING  ("open" / "launch" / "start <app>")
+# ============================================================================
+#
+# Three modes, from safest to most dangerous. The default is the safest.
+#
+#   blocked   (DEFAULT)  Refuse every app-launch request. Nothing is opened or
+#                        run. Voice app control is fully off until you opt in.
+#
+#   whitelist            Only launch apps listed in SYSTEM_APP_WHITELIST below.
+#                        No raw paths and no shell. Anything not on the list is
+#                        refused. Recommended for normal day-to-day use.
+#
+#   shell                Whitelist PLUS a raw fallback that hands the spoken
+#                        text straight to the OS shell (os.startfile / `start`).
+#                        DANGEROUS: a spoken phrase can run any program and
+#                        chain commands with & | > <. Keep OFF unless you fully
+#                        trust every voice/text input. Off by default.
+#
+# Change the mode in .env:   SYSTEM_APP_MODE=blocked   (or whitelist / shell)
+#
+SYSTEM_APP_MODE = os.environ.get("SYSTEM_APP_MODE", "blocked").strip().lower()
+
+# Whitelist for the "whitelist" and "shell" modes:  spoken name -> launch target.
+# Edit freely — add or remove lines. Keep targets to known executables or URI
+# handlers (e.g. "ms-settings:", "outlookcal:"). Names are matched
+# case-insensitively after trimming.
+SYSTEM_APP_WHITELIST = {
+    "chrome":             "chrome.exe",
+    "google chrome":      "chrome.exe",
+    "firefox":            "firefox.exe",
+    "edge":               "msedge.exe",
+    "microsoft edge":     "msedge.exe",
+    "notepad":            "notepad.exe",
+    "calculator":         "calc.exe",
+    "calendar":           "outlookcal:",
+    "explorer":           "explorer.exe",
+    "file explorer":      "explorer.exe",
+    "task manager":       "taskmgr.exe",
+    "word":               "winword.exe",
+    "excel":              "excel.exe",
+    "powerpoint":         "powerpnt.exe",
+    "outlook":            "outlook.exe",
+    "vs code":            "code.exe",
+    "visual studio code": "code.exe",
+    "spotify":            "spotify.exe",
+    "discord":            "discord.exe",
+    "steam":              "steam.exe",
+    "paint":              "mspaint.exe",
+    "snipping tool":      "snippingtool.exe",
+    "settings":           "ms-settings:",
+    "control panel":      "control.exe",
+    "terminal":           "wt.exe",
+    "cmd":                "cmd.exe",
+    "powershell":         "powershell.exe",
+}
+
+# Anything unrecognised falls back to the safest option ("blocked").
+_VALID_APP_MODES = ("blocked", "whitelist", "shell")
+if SYSTEM_APP_MODE not in _VALID_APP_MODES:
+    print(f"[CONFIG] WARNING: SYSTEM_APP_MODE='{SYSTEM_APP_MODE}' is not one of "
+          f"{_VALID_APP_MODES} — falling back to 'blocked'.", flush=True)
+    SYSTEM_APP_MODE = "blocked"
+
+if SYSTEM_APP_MODE == "shell":
+    print("[CONFIG] SECURITY WARNING: SYSTEM_APP_MODE='shell' — app launching can "
+          "run arbitrary programs and chain shell commands from voice/text input. "
+          "Only use this if you trust all input.", flush=True)
+
+# ============================================================================
+# SYSTEM TOOL SAFETY — CLIPBOARD  ("what's in my clipboard" / "copy that")
+# ============================================================================
+#
+# Four modes, safest first. The default is the safest.
+#
+#   blocked  (DEFAULT)  Refuse all clipboard access. Nothing is read or written.
+#
+#   read                Allow reading the clipboard, block writing to it.
+#                       Reading can expose sensitive data (passwords, tokens,
+#                       private messages) that happens to be copied.
+#
+#   write               Allow writing to the clipboard, block reading.
+#                       Writing can overwrite something the user copied.
+#
+#   full                Allow both reading and writing. No restriction.
+#
+# Change the mode in .env:   CLIPBOARD_MODE=blocked   (read / write / full)
+#
+CLIPBOARD_MODE = os.environ.get("CLIPBOARD_MODE", "blocked").strip().lower()
+
+# Anything unrecognised falls back to the safest option ("blocked").
+_VALID_CLIPBOARD_MODES = ("blocked", "read", "write", "full")
+if CLIPBOARD_MODE not in _VALID_CLIPBOARD_MODES:
+    print(f"[CONFIG] WARNING: CLIPBOARD_MODE='{CLIPBOARD_MODE}' is not one of "
+          f"{_VALID_CLIPBOARD_MODES} — falling back to 'blocked'.", flush=True)
+    CLIPBOARD_MODE = "blocked"
+
+# ============================================================================
+# SYSTEM TOOL SAFETY — SYSTEM ACTIONS  (power / screen)
+# ============================================================================
+#
+# Three modes, safest first. The default is the safest.
+#
+#   blocked  (DEFAULT)  Refuse every power/screen action (shutdown, restart,
+#                       sleep, lock, turn off screen). Nothing happens.
+#
+#   safe                Allow the non-destructive actions — lock screen, turn
+#                       off screen, sleep, cancel shutdown. Shutdown and
+#                       restart stay blocked.
+#
+#   full                Allow everything, including shutdown and restart.
+#
+# Change the mode in .env:   SYSTEM_ACTIONS_MODE=blocked   (safe / full)
+#
+SYSTEM_ACTIONS_MODE = os.environ.get("SYSTEM_ACTIONS_MODE", "blocked").strip().lower()
+
+# Anything unrecognised falls back to the safest option ("blocked").
+_VALID_ACTIONS_MODES = ("blocked", "safe", "full")
+if SYSTEM_ACTIONS_MODE not in _VALID_ACTIONS_MODES:
+    print(f"[CONFIG] WARNING: SYSTEM_ACTIONS_MODE='{SYSTEM_ACTIONS_MODE}' is not one "
+          f"of {_VALID_ACTIONS_MODES} — falling back to 'blocked'.", flush=True)
+    SYSTEM_ACTIONS_MODE = "blocked"
+
+# ============================================================================
 # STARTUP VALIDATION
 # ============================================================================
 
@@ -257,4 +380,7 @@ def validate():
     print(f"[CONFIG] LLM model   : {MODEL_NAME}", flush=True)
     print(f"[CONFIG] Vision model: {VISION_MODEL_NAME}", flush=True)
     print(f"[CONFIG] Language    : {LANGUAGE} ({LANGUAGE_NAME})", flush=True)
+    print(f"[CONFIG] App mode    : {SYSTEM_APP_MODE}", flush=True)
+    print(f"[CONFIG] Clipboard   : {CLIPBOARD_MODE}", flush=True)
+    print(f"[CONFIG] Actions     : {SYSTEM_ACTIONS_MODE}", flush=True)
     return ok
