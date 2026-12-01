@@ -214,6 +214,13 @@ class TestCredible(unittest.TestCase):
         self.assertFalse(ws._is_credible("https://random-blog.xyz/post"))
         self.assertFalse(ws._is_credible("not a url"))
 
+    def test_leading_w_domain_not_stripped(self):
+        # Regression: lstrip("www.") stripped any leading w/. chars, turning
+        # washingtonpost.com into ashingtonpost.com (non-credible). removeprefix
+        # only removes a literal "www." prefix.
+        self.assertTrue(ws._is_credible("https://www.washingtonpost.com/news"))
+        self.assertTrue(ws._is_credible("https://washingtonpost.com/news"))
+
 
 class TestSnippetsUseful(unittest.TestCase):
     def test_empty_is_not_useful(self):

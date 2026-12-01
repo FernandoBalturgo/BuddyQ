@@ -75,7 +75,7 @@ MAX_HISTORY_TURNS = 50   # system + 10 user/assistant pairs = safe for 2048 ctx
 _session_turns: list = []
 _session_lock  = threading.Lock()
 
-llm = OpenAI(base_url=config.LLM_API_URL, api_key="no-key-needed")
+llm = OpenAI(base_url=config.LLM_API_URL, api_key=config.LLM_API_KEY)
 # Wire LLM into web search tool for query optimisation and summarisation
 _ws_set_llm(llm, MODEL_NAME, _NO_THINKING)
 

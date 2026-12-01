@@ -395,7 +395,7 @@ def _widen_query(query: str, attempt: int) -> str:
 
 def _is_credible(url: str) -> bool:
     try:
-        domain = urllib.parse.urlparse(url).netloc.lower().lstrip("www.")
+        domain = urllib.parse.urlparse(url).netloc.lower().removeprefix("www.")
         return any(domain == d or domain.endswith("." + d) for d in CREDIBLE_DOMAINS)
     except Exception:
         return False

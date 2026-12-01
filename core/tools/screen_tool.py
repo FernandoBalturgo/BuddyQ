@@ -51,7 +51,7 @@ def _get_client() -> OpenAI:
         if _client is None:
             _client = OpenAI(
                 base_url=config.LLM_API_URL,
-                api_key="no-key-needed",
+                api_key=config.LLM_API_KEY,
             )
         return _client
 

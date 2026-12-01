@@ -313,7 +313,7 @@ TEMPERATURE = config.TEMPERATURE
 
 _NO_THINKING = {"chat_template_kwargs": {"thinking": False}}
 
-llm = OpenAI(base_url=config.LLM_API_URL, api_key="no-key-needed")
+llm = OpenAI(base_url=config.LLM_API_URL, api_key=config.LLM_API_KEY)
 _ws_set_llm(llm, MODEL_NAME, _NO_THINKING)
 ```
 

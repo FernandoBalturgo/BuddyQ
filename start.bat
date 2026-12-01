@@ -27,15 +27,20 @@ if errorlevel 1 (
 )
 
 REM ----------------------------------------------------------------------
-REM 2) Ensure required packages are installed in THIS Python
+REM 2) Verify required packages are installed in THIS Python
 REM    - faster-whisper, sounddevice, numpy  (STT)
 REM    - mss, pillow                         (screen / vision)
+REM    We deliberately do NOT auto-install here (supply-chain safety).
+REM    If anything is missing, install the pinned set from requirements.txt.
 REM ----------------------------------------------------------------------
 "%PYTHON_EXE%" -c "import faster_whisper, sounddevice, numpy, mss, PIL" 2>nul
 if errorlevel 1 (
-    echo Missing one or more required packages - installing now...
-    "%PYTHON_EXE%" -m pip install faster-whisper sounddevice numpy mss pillow
+    echo ERROR: Missing one or more required Python packages.
+    echo Install the pinned dependencies first:
+    echo     "%PYTHON_EXE%" -m pip install -r requirements.txt
     echo.
+    pause
+    exit /b 1
 )
 
 echo [1/3] Environment checked (required Python packages available)

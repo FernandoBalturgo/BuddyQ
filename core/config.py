@@ -150,6 +150,12 @@ WHISPER_THREADS = 4       # match physical core count (i7-6700HQ = 4)
 # that remote server — see the privacy warning in validate().
 LLM_API_URL = os.environ.get("LLM_API_URL", "http://127.0.0.1:1234/v1").strip()
 
+# API key for the OpenAI-compatible endpoint. Local servers (LM Studio,
+# llama.cpp) ignore this, so the default is a harmless placeholder. If you
+# point LLM_API_URL at a provider that requires a real key, set LLM_API_KEY
+# in .env — never hardcode the key in source.
+LLM_API_KEY = os.environ.get("LLM_API_KEY", "no-key-needed").strip()
+
 # Main chat/text model — must match the exact id shown in LM Studio server tab
 # or at http://127.0.0.1:1234/v1/models
 # Example for llama.cpp: "qwen"  |  Example for LM Studio: "qwen3.5-4b-instruct"
