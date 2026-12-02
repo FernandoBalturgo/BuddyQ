@@ -308,31 +308,36 @@ class BuddyBot(discord.Client):
 
 def _monitor_loop():
     while not _stop.is_set():
-        vc = getattr(_bot, "vc", None) if _bot else None
+        try:
+            vc = getattr(_bot, "vc", None) if _bot else None
 
-        if vc is not None and vc.is_connected():
-            # Honour stop/cancel: flush queued audio.
-            if _interrupt_event is not None and _interrupt_event.is_set():
-                _drain(_play_queue)
-                _interrupt_event.clear()
+            if vc is not None and vc.is_connected():
+                # Honour stop/cancel: flush queued audio.
+                if _interrupt_event is not None and _interrupt_event.is_set():
+                    _drain(_play_queue)
+                    _interrupt_event.clear()
 
-            busy = vc.is_playing() or (not _play_queue.empty())
-            if busy:
-                SPEAKING.set()
+                busy = vc.is_playing() or (not _play_queue.empty())
+                if busy:
+                    SPEAKING.set()
+                else:
+                    SPEAKING.clear()
+
+                # Auto-leave when the channel is empty of humans, or idle too long.
+                # NB: VoiceChannel exposes .members (there is no .voice_members).
+                humans = [m for m in vc.channel.members if not m.bot]
+                if not humans:
+                    _leave_async()
+                elif config.DISCORD_IDLE_LEAVE_SECONDS > 0:
+                    idle = time.time() - _bot.sink.last_voice
+                    if idle > config.DISCORD_IDLE_LEAVE_SECONDS and not busy:
+                        print("[DISCORD] Idle timeout — leaving.", flush=True)
+                        _leave_async()
             else:
                 SPEAKING.clear()
-
-            # Auto-leave when the channel is empty of humans, or idle too long.
-            humans = [m for m in vc.channel.voice_members if not m.bot]
-            if not humans:
-                _leave_async()
-            elif config.DISCORD_IDLE_LEAVE_SECONDS > 0:
-                idle = time.time() - _bot.sink.last_voice
-                if idle > config.DISCORD_IDLE_LEAVE_SECONDS and not busy:
-                    print("[DISCORD] Idle timeout — leaving.", flush=True)
-                    _leave_async()
-        else:
-            SPEAKING.clear()
+        except Exception as e:
+            # A single bad iteration must never kill the monitor thread.
+            print(f"[DISCORD] Monitor loop error: {e}", flush=True)
 
         time.sleep(0.1)
 
@@ -355,6 +360,55 @@ def _leave_async():
     except Exception as e:
         _leaving = False
         print(f"[DISCORD] Auto-leave failed: {e}", flush=True)
+
+
+# ============================================================================
+# VOICE_RECV PATCH  (drop corrupt Opus packets instead of dying)
+# ============================================================================
+
+def _patch_voice_recv_opus():
+    """
+    discord-ext-voice-recv 0.5.2a179 lets a single corrupt Opus packet raise
+    OpusError out of PacketDecoder.pop_data(). That exception escapes the
+    PacketRouter daemon thread and kills it, after which the bot receives no
+    more audio (permanently deaf) until it reconnects. On discord.py 2.7+ the
+    trigger is usually DAVE (end-to-end-encrypted) frames reaching the Opus
+    decoder; the thread still dies either way.
+
+    Wrap pop_data() so a bad packet is swallowed (returns None == "no data")
+    and the router loop keeps running. Idempotent and version-tolerant.
+    """
+    try:
+        from discord.ext.voice_recv import opus as _vr_opus
+    except Exception as e:  # optional dependency / layout changed
+        print(f"[DISCORD] Could not patch voice_recv opus module: {e}", flush=True)
+        return
+
+    def _make(orig):
+        def pop_data(self, *args, **kwargs):
+            try:
+                return orig(self, *args, **kwargs)
+            except discord.opus.OpusError:
+                # Corrupt/undecryptable packet: skip it, keep the router alive.
+                return None
+        pop_data._buddyq_patched = True
+        return pop_data
+
+    found = False
+    # 0.5.2a179 names it PacketDecoder; older builds used OpusDecoder.
+    for cls_name in ("PacketDecoder", "OpusDecoder"):
+        cls = getattr(_vr_opus, cls_name, None)
+        pop = getattr(cls, "pop_data", None) if cls is not None else None
+        if pop is None:
+            continue
+        found = True
+        if getattr(pop, "_buddyq_patched", False):
+            continue
+        cls.pop_data = _make(pop)
+
+    if not found:
+        print("[DISCORD] voice_recv pop_data not found — corrupt-packet patch skipped.",
+              flush=True)
 
 
 # ============================================================================
@@ -389,6 +443,8 @@ def run():
         print("[DISCORD] DISCORD_ENABLED is true but DISCORD_TOKEN is empty — "
               "cannot connect. Set DISCORD_TOKEN in .env.", flush=True)
         return
+
+    _patch_voice_recv_opus()
 
     threading.Thread(target=_monitor_loop, daemon=True, name="DiscordMonitor").start()
 
