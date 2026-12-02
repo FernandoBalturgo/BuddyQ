@@ -201,7 +201,14 @@ _ALWAYS_SEARCH = re.compile(r"""
     # Explicit recency signals
     \b(right\s*now|at\s*this\s*moment|as\s*of\s*today|
        this\s*(morning|afternoon|evening)|
-       today['s]?\s*(price|rate|value|score|news|result))\b
+       today['s]?\s*(price|rate|value|score|news|result))\b |
+
+    # Português — notícias / placares / cotações / tempo
+    \b(últimas?\s*not[ií]cias?|not[ií]cias?\s*(de\s*hoje|agora|recentes)|
+       o\s*que\s*aconteceu|resultado\s*(do\s*jogo|da\s*partida)|
+       placar|classifica[cç][aã]o|quem\s*ganhou|
+       cota[cç][aã]o|pre[cç]o\s*(de|do|da)|quanto\s*custa|
+       previs[aã]o\s*do\s*tempo|tempo\s*(hoje|amanh[aã]))\b
 """, re.IGNORECASE | re.VERBOSE)
 
 # Ambiguous queries that MIGHT need search — send to LLM classifier

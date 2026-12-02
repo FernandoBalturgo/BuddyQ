@@ -493,18 +493,24 @@ def _patch_voice_recv_opus():
             try:
                 vc = self.sink.voice_client
                 dave_session = getattr(vc._connection, "dave_session", None)
-                if (dave_session is not None and getattr(dave_session, "ready", False)
-                        and packet.decrypted_data is not None
-                        and not (hasattr(packet, "is_silence") and packet.is_silence())):
-                    if not getattr(self, "_buddyq_passthrough", False):
-                        try:
-                            dave_session.set_passthrough_mode(True, 10)
-                        except Exception:
-                            pass
-                        self._buddyq_passthrough = True
-                    if member is not None:
-                        packet.decrypted_data = dave_session.decrypt(
-                            member.id, _MediaType.audio, bytes(packet.decrypted_data))  # type: ignore
+                if dave_session is not None and packet.decrypted_data is not None:
+                    if not getattr(dave_session, "ready", False):
+                        # E2EE handshake not finished yet: bytes are still
+                        # encrypted. Emit silence instead of decoding garbage
+                        # (which would otherwise be transcribed as noise).
+                        self._last_seq = packet.sequence
+                        self._last_ts = packet.timestamp
+                        return _VoiceData(packet, None, pcm=b"")
+                    if not (hasattr(packet, "is_silence") and packet.is_silence()):
+                        if not getattr(self, "_buddyq_passthrough", False):
+                            try:
+                                dave_session.set_passthrough_mode(True, 10)
+                            except Exception:
+                                pass
+                            self._buddyq_passthrough = True
+                        if member is not None:
+                            packet.decrypted_data = dave_session.decrypt(
+                                member.id, _MediaType.audio, bytes(packet.decrypted_data))  # type: ignore
             except Exception:
                 # Counted by callers as a dead DAVE session; emit silence.
                 self._last_seq = packet.sequence

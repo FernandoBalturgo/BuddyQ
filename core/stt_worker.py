@@ -118,6 +118,8 @@ def _run_state_machine(read_chunk, chunk_ms: int):
     buffer        = []       # accumulated speech audio
     silence_count = 0
     speech_count  = 0
+    prebuffer     = []       # last few chunks before speech (so the start isn't clipped)
+    PREBUFFER_CHUNKS = 5     # ~500 ms of lead-in
 
     while not _stopped:
         chunk = read_chunk()
@@ -128,12 +130,17 @@ def _run_state_machine(read_chunk, chunk_ms: int):
         # ── WAITING: look for speech to start ───────────────────
         if state == STATE_WAITING:
             if is_loud:
-                buffer       = [chunk]
+                buffer       = prebuffer + [chunk]
                 speech_count = 1
                 silence_count = 0
                 state        = STATE_RECORDING
+                prebuffer    = []
                 if config.DISCORD_DEBUG:
                     print("[STT] Speech detected — recording.", flush=True)
+            else:
+                prebuffer.append(chunk)
+                if len(prebuffer) > PREBUFFER_CHUNKS:
+                    prebuffer.pop(0)
 
         # ── RECORDING: accumulate audio ──────────────────────────
         elif state == STATE_RECORDING:
@@ -176,6 +183,7 @@ def _run_state_machine(read_chunk, chunk_ms: int):
                 buffer        = []
                 speech_count  = 0
                 silence_count = 0
+                prebuffer     = []
                 state         = STATE_WAITING
 
 

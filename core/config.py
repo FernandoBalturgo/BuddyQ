@@ -164,7 +164,7 @@ MAX_RECORD_SECONDS = 90    # hard cap on one recording
 # WHISPER SETTINGS
 # ============================================================================
 
-WHISPER_MODEL   = "tiny"  # tiny / base / small
+WHISPER_MODEL   = "medium"  # tiny / base / small / medium (medium = best accuracy, slower on CPU)
 WHISPER_COMPUTE = "int8"  # int8 = fastest on CPU
 WHISPER_THREADS = 4       # match physical core count (i7-6700HQ = 4)
 
