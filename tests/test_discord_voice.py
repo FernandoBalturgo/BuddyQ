@@ -121,3 +121,16 @@ def test_queue_audio_source_returns_frame_bytes():
     # With the queue drained and stop set, read() signals end-of-stream.
     src._stop = True
     assert src.read() is None
+
+
+# ── 4. BuddyBot inheritance (regression: 'intents' TypeError) ─────────────────
+
+def test_buddybot_inherits_discord_client_not_voice_recv_client():
+    dv = _load_discord_voice()
+
+    # BuddyBot is the Discord *client* (gateway + message events). Inheriting
+    # voice_recv.VoiceRecvClient (a per-channel voice connection) made
+    # super().__init__(intents=...) raise:
+    #   VoiceRecvClient.__init__() got an unexpected keyword argument 'intents'
+    assert issubclass(dv.BuddyBot, dv.discord.Client)
+    assert not issubclass(dv.BuddyBot, dv.voice_recv.VoiceRecvClient)
