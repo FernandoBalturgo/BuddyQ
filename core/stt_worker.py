@@ -131,6 +131,8 @@ def _run_state_machine(read_chunk, chunk_ms: int):
                 speech_count = 1
                 silence_count = 0
                 state        = STATE_RECORDING
+                if config.DISCORD_DEBUG:
+                    print("[STT] Speech detected — recording.", flush=True)
 
         # ── RECORDING: accumulate audio ──────────────────────────
         elif state == STATE_RECORDING:
@@ -163,6 +165,10 @@ def _run_state_machine(read_chunk, chunk_ms: int):
                     # Skip if TTS is currently playing
                     if not (_is_speaking_event and _is_speaking_event.is_set()):
                         audio = np.concatenate(buffer, axis=0).flatten()
+                        if config.DISCORD_DEBUG:
+                            print(f"[STT] Transcribing {len(audio)} samples "
+                                  f"({len(audio) / config.SAMPLE_RATE:.1f}s) "
+                                  f"rms={_rms(audio):.4f}", flush=True)
                         _transcribe(audio)
 
                 # Reset for next utterance
@@ -182,9 +188,13 @@ def _listen_loop():
 
         def _read():
             try:
-                return _external_source.get(timeout=0.5)
+                return _external_source.get(timeout=0.1)
             except Empty:
-                return None
+                # Discord sends no packets while the user is silent. Feed a
+                # silent chunk (instead of None) so the VAD can count trailing
+                # silence and finalize the utterance — otherwise it waits
+                # forever for silent chunks that never arrive.
+                return np.zeros(chunk_samples, dtype=np.float32)
 
         _run_state_machine(_read, chunk_ms)
         return
@@ -220,8 +230,7 @@ def _transcribe(audio: np.ndarray):
         print(f"[STT] Transcription error: {e}", flush=True)
         return
 
-    if text:
-        print(f"[STT] Transcribed: '{text}'", flush=True)
+    print(f"[STT] Transcribed: '{text}'", flush=True)
 
     # Ignore very short results — likely noise or a single filler sound
     if not text or len(text.split()) < 2:
