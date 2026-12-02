@@ -195,7 +195,6 @@ class _QueueAudioSource(discord.AudioSource):
 
     def read(self) -> bytes:
         global _tx_sent_bytes
-        real = False
         while len(self._buf) < FRAME_BYTES:
             try:
                 chunk = self._q.get(timeout=0.5)
@@ -209,11 +208,10 @@ class _QueueAudioSource(discord.AudioSource):
                 self._stop = True
                 return None
             self._buf += chunk
-            real = True
 
         out = self._buf[:FRAME_BYTES]
         self._buf = self._buf[FRAME_BYTES:]
-        if real and config.DISCORD_DEBUG:
+        if config.DISCORD_DEBUG and any(out):
             _tx_sent_bytes += len(out)
         return out
 
