@@ -562,6 +562,7 @@ def _call_llm(prompt: str, tts_queue: Queue) -> str:
             tts_queue.put(full_response)
 
     full_response = _normalize_for_speech(full_response)
+    print(f"[LLM] Done ({len(full_response)} chars).", flush=True)
 
     # Store in in-session history for context window
     with _history_lock:

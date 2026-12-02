@@ -168,11 +168,10 @@ WHISPER_MODEL   = "tiny"  # tiny / base / small
 WHISPER_COMPUTE = "int8"  # int8 = fastest on CPU
 WHISPER_THREADS = 4       # match physical core count (i7-6700HQ = 4)
 
-# Language Whisper transcribes in. "auto" (default) detects the spoken language
-# automatically, so any language works; set an ISO code (en, pt, es, ...) to
-# force one. Forcing the wrong language (e.g. en on Portuguese speech) makes
-# Whisper return an empty transcript.
-WHISPER_LANGUAGE = os.environ.get("WHISPER_LANGUAGE", "auto").strip()
+# Language Whisper transcribes in. Empty (default) follows LANGUAGE above (so
+# LANGUAGE=pt-br -> Whisper uses "pt"). Set an ISO code (en, pt, es, ...) to
+# force one, or "auto" to let Whisper detect (unreliable on the tiny model).
+WHISPER_LANGUAGE = os.environ.get("WHISPER_LANGUAGE", "").strip()
 
 # Run Whisper's built-in (Silero) VAD filter on top of the RMS state machine.
 # Default on; set false if it discards valid speech (empty transcripts).

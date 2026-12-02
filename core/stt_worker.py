@@ -219,8 +219,15 @@ def _listen_loop():
 
 def _transcribe(audio: np.ndarray):
     """Transcribe audio and push result to output queue."""
-    # "auto" (or empty) lets Whisper detect the language; a code forces one.
-    lang = None if config.WHISPER_LANGUAGE.lower() in ("", "auto") else config.WHISPER_LANGUAGE
+    # Empty -> follow the configured LANGUAGE (LANGUAGE_BASE); "auto" -> detect;
+    # a code -> force it. tiny misdetects, so following LANGUAGE is the default.
+    wl = config.WHISPER_LANGUAGE.strip()
+    if wl.lower() == "auto":
+        lang = None
+    elif wl:
+        lang = wl
+    else:
+        lang = config.LANGUAGE_BASE
 
     # Debug: dump the exact audio being transcribed so you can listen to it.
     if config.DISCORD_DEBUG:
