@@ -194,6 +194,8 @@ class _QueueAudioSource(discord.AudioSource):
         self._stop = False
 
     def read(self) -> bytes:
+        global _tx_sent_bytes
+        real = False
         while len(self._buf) < FRAME_BYTES:
             try:
                 chunk = self._q.get(timeout=0.5)
@@ -207,9 +209,12 @@ class _QueueAudioSource(discord.AudioSource):
                 self._stop = True
                 return None
             self._buf += chunk
+            real = True
 
         out = self._buf[:FRAME_BYTES]
         self._buf = self._buf[FRAME_BYTES:]
+        if real and config.DISCORD_DEBUG:
+            _tx_sent_bytes += len(out)
         return out
 
     def cleanup(self):
@@ -378,8 +383,16 @@ def _monitor_loop():
                         _dbg_last_hb = now
                         age = now - _bot.sink.last_voice
                         qsize = _play_queue.qsize() if _play_queue is not None else 0
+                        dave = "none"
+                        try:
+                            ds = getattr(vc._connection, "dave_session", None)
+                            if ds is not None:
+                                dave = f"ready={getattr(ds, 'ready', None)}"
+                        except Exception:
+                            pass
                         print(f"[DISCORD RX] heartbeat: last voice {age:.1f}s ago  "
-                              f"speaking={busy}  queued={qsize}", flush=True)
+                              f"speaking={busy}  queued={qsize}  "
+                              f"tx_sent={_tx_sent_bytes}  dave={dave}", flush=True)
             else:
                 SPEAKING.clear()
         except Exception as e:
@@ -391,6 +404,7 @@ def _monitor_loop():
 
 _leaving = False
 _dbg_last_hb = 0.0
+_tx_sent_bytes = 0
 
 def _leave_async():
     """Schedule BuddyBot._leave() once on the bot's event loop (from monitor)."""
