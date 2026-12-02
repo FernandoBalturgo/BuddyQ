@@ -342,7 +342,13 @@ def _monitor_loop():
                     _drain(_play_queue)
                     _interrupt_event.clear()
 
-                busy = vc.is_playing() or (not _play_queue.empty())
+                # The playback source emits silence whenever the queue is empty
+                # (to keep the voice connection warm), so vc.is_playing() stays
+                # True forever. Derive "speaking" from real queued audio / TTS
+                # activity instead — otherwise SPEAKING never clears and the
+                # receive sink drops every incoming chunk (bot goes deaf).
+                queued = _play_queue is not None and not _play_queue.empty()
+                busy = queued or tts_worker.IS_SPEAKING.is_set()
                 if busy:
                     SPEAKING.set()
                 else:
@@ -364,8 +370,9 @@ def _monitor_loop():
                     if now - _dbg_last_hb >= 2.0:
                         _dbg_last_hb = now
                         age = now - _bot.sink.last_voice
+                        qsize = _play_queue.qsize() if _play_queue is not None else 0
                         print(f"[DISCORD RX] heartbeat: last voice {age:.1f}s ago  "
-                              f"playing={busy}", flush=True)
+                              f"speaking={busy}  queued={qsize}", flush=True)
             else:
                 SPEAKING.clear()
         except Exception as e:
