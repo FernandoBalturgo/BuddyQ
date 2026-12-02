@@ -202,7 +202,12 @@ def _tts_sink(audio: np.ndarray, rate: int):
 # BOT
 # ============================================================================
 
-class BuddyBot(voice_recv.VoiceRecvClient):
+class BuddyBot(discord.Client):
+    # NOTE: BuddyBot is the Discord *client* (gateway + message events), so it
+    # must inherit from discord.Client. voice_recv.VoiceRecvClient is a *voice
+    # connection* object (created per channel via channel.connect(cls=...)) and
+    # does not accept `intents`, so inheriting from it raised
+    # "VoiceRecvClient.__init__() got an unexpected keyword argument 'intents'".
 
     def __init__(self):
         intents = discord.Intents.default()
