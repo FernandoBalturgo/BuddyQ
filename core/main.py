@@ -491,6 +491,8 @@ def _call_llm(prompt: str, tts_queue: Queue) -> str:
     buffer          = ""
     was_interrupted = False
     _in_think_block = False   # track if we're inside a <think>...</think> block
+    reasoning_text  = ""      # reasoning models stream chain-of-thought here
+    chunk_count     = 0
 
     try:
         print(f"[LLM] Calling {MODEL_NAME} ...", flush=True)
@@ -504,24 +506,39 @@ def _call_llm(prompt: str, tts_queue: Queue) -> str:
         )
 
         for chunk in stream:
+            chunk_count += 1
             if _stopped_event.is_set() or _interrupt_event.is_set():
                 was_interrupted = True
                 break
-            delta = chunk.choices[0].delta.content
+            delta_obj = chunk.choices[0].delta
+            delta = delta_obj.content
             if not delta:
+                # Reasoning model: chain-of-thought arrives as reasoning_content.
+                reasoning = getattr(delta_obj, "reasoning_content", None)
+                if reasoning:
+                    reasoning_text += reasoning
                 continue
 
             # Strip <think>...</think> blocks that some models emit even when
-            # thinking=False is set (safety net for non-compliant models)
+            # thinking=False is set (safety net for non-compliant models).
+            # If the model never closes </think> (hits max_tokens mid-think),
+            # capture the text as reasoning instead of discarding it.
             if '<think>' in delta:
+                before, after = delta.split('<think>', 1)
+                if before:
+                    buffer        += before
+                    full_response += before
+                delta = after
                 _in_think_block = True
             if _in_think_block:
                 if '</think>' in delta:
+                    think_part, rest = delta.split('</think>', 1)
+                    reasoning_text += think_part
                     _in_think_block = False
-                    # Keep only what comes after </think>
-                    delta = delta.split('</think>', 1)[-1]
+                    delta = rest
                 else:
-                    continue  # discard token entirely
+                    reasoning_text += delta
+                    continue
 
             if not delta:
                 continue
@@ -544,9 +561,16 @@ def _call_llm(prompt: str, tts_queue: Queue) -> str:
                 break
 
         if not was_interrupted:
-            remainder = _normalize_for_speech(buffer)
-            if remainder:
-                tts_queue.put(remainder)
+            if not full_response.strip() and reasoning_text.strip():
+                # Reasoning-only model (no final content): use the reasoning.
+                full_response = reasoning_text
+                cleaned = _normalize_for_speech(reasoning_text)
+                if cleaned:
+                    tts_queue.put(cleaned)
+            else:
+                remainder = _normalize_for_speech(buffer)
+                if remainder:
+                    tts_queue.put(remainder)
         else:
             while not tts_queue.empty():
                 try:
@@ -562,7 +586,8 @@ def _call_llm(prompt: str, tts_queue: Queue) -> str:
             tts_queue.put(full_response)
 
     full_response = _normalize_for_speech(full_response)
-    print(f"[LLM] Done ({len(full_response)} chars).", flush=True)
+    print(f"[LLM] Done ({len(full_response)} chars, chunks={chunk_count}, "
+          f"reasoning={len(reasoning_text)}).", flush=True)
 
     # Store in in-session history for context window
     with _history_lock:
