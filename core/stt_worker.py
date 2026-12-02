@@ -24,6 +24,7 @@ How to replace/upgrade:
 import os
 import sys
 import threading
+import wave
 import numpy as np
 import sounddevice as sd
 from queue import Queue, Empty
@@ -218,12 +219,29 @@ def _listen_loop():
 
 def _transcribe(audio: np.ndarray):
     """Transcribe audio and push result to output queue."""
+    # "auto" (or empty) lets Whisper detect the language; a code forces one.
+    lang = None if config.WHISPER_LANGUAGE.lower() in ("", "auto") else config.WHISPER_LANGUAGE
+
+    # Debug: dump the exact audio being transcribed so you can listen to it.
+    if config.DISCORD_DEBUG:
+        try:
+            os.makedirs(config.TEMP_DIR, exist_ok=True)
+            path = os.path.join(config.TEMP_DIR, "last_stt.wav")
+            pcm16 = (np.clip(audio, -1.0, 1.0) * 32767.0).astype(np.int16)
+            with wave.open(path, "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(config.SAMPLE_RATE)
+                wf.writeframes(pcm16.tobytes())
+        except Exception:
+            pass
+
     try:
         segments, _ = _model.transcribe(
             audio,
             beam_size=1,
-            language=config.LANGUAGE_BASE,
-            vad_filter=True,
+            language=lang,
+            vad_filter=config.WHISPER_VAD_FILTER,
         )
         text = " ".join(s.text for s in segments).strip()
     except Exception as e:
