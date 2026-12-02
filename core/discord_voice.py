@@ -224,6 +224,9 @@ def _tts_sink(audio: np.ndarray, rate: int):
     if data:
         _play_queue.put(data)
         SPEAKING.set()
+        if config.DISCORD_DEBUG:
+            print(f"[DISCORD TX] queued {len(data)} bytes @ {rate}Hz "
+                  f"(q={_play_queue.qsize()})", flush=True)
 
 
 # ============================================================================
@@ -309,8 +312,12 @@ class BuddyBot(discord.Client):
         self.sink.last_voice = time.time()
 
         if not self._playback_started:
-            self.vc.play(_QueueAudioSource(_play_queue))
-            self._playback_started = True
+            try:
+                self.vc.play(_QueueAudioSource(_play_queue))
+                self._playback_started = True
+                print("[DISCORD] Playback source attached.", flush=True)
+            except Exception as e:
+                print(f"[DISCORD] Could not attach playback source: {e}", flush=True)
 
         print(f"[DISCORD] Joined voice channel '{channel.name}'.", flush=True)
 
@@ -404,20 +411,25 @@ def _leave_async():
 
 
 # ============================================================================
-# VOICE_RECV PATCH  (drop corrupt Opus packets instead of dying)
+# VOICE_RECV PATCH  (DAVE E2EE decryption + keep the router alive)
 # ============================================================================
 
 def _patch_voice_recv_opus():
     """
-    discord-ext-voice-recv 0.5.2a179 lets a single corrupt Opus packet raise
-    OpusError out of PacketDecoder.pop_data(). That exception escapes the
-    PacketRouter daemon thread and kills it, after which the bot receives no
-    more audio (permanently deaf) until it reconnects. On discord.py 2.7+ the
-    trigger is usually DAVE (end-to-end-encrypted) frames reaching the Opus
-    decoder; the thread still dies either way.
+    Two problems with the stock discord-ext-voice-recv 0.5.2a179 on discord.py
+    2.7+:
 
-    Wrap pop_data() so a bad packet is swallowed (returns None == "no data")
-    and the router loop keeps running. Idempotent and version-tolerant.
+    1. DAVE (Discord Audio & Video End-to-End Encryption). Incoming Opus frames
+       are still E2EE-encrypted, so the Opus decoder produces pure noise (and
+       sometimes raises OpusError: corrupted stream). The stock extension has no
+       DAVE support, so the bot "hears" garbage. We decrypt each frame with the
+       voice client's own DaveSession before decoding (mirrors upstream PR #54).
+
+    2. A single bad packet raises out of PacketDecoder.pop_data(), escapes the
+       PacketRouter thread and kills it (bot goes permanently deaf). We swallow
+       decode errors so the router keeps running.
+
+    Idempotent and version-tolerant. No site-packages are modified.
     """
     try:
         from discord.ext.voice_recv import opus as _vr_opus
@@ -425,31 +437,82 @@ def _patch_voice_recv_opus():
         print(f"[DISCORD] Could not patch voice_recv opus module: {e}", flush=True)
         return
 
-    def _make(orig):
+    # 0.5.2a179 names it PacketDecoder; older builds used OpusDecoder.
+    cls = getattr(_vr_opus, "PacketDecoder", None) or getattr(_vr_opus, "OpusDecoder", None)
+    if cls is None:
+        print("[DISCORD] voice_recv PacketDecoder not found — patches skipped.", flush=True)
+        return
+
+    # ── 1) Keep the router alive on any decode/decrypt failure ────────────────
+    pop = getattr(cls, "pop_data", None)
+    if pop is not None and not getattr(pop, "_buddyq_patched", False):
+        _orig_pop = pop
+
         def pop_data(self, *args, **kwargs):
             try:
-                return orig(self, *args, **kwargs)
-            except discord.opus.OpusError:
+                return _orig_pop(self, *args, **kwargs)
+            except Exception:
                 # Corrupt/undecryptable packet: skip it, keep the router alive.
                 return None
         pop_data._buddyq_patched = True
-        return pop_data
+        cls.pop_data = pop_data
 
-    found = False
-    # 0.5.2a179 names it PacketDecoder; older builds used OpusDecoder.
-    for cls_name in ("PacketDecoder", "OpusDecoder"):
-        cls = getattr(_vr_opus, cls_name, None)
-        pop = getattr(cls, "pop_data", None) if cls is not None else None
-        if pop is None:
-            continue
-        found = True
-        if getattr(pop, "_buddyq_patched", False):
-            continue
-        cls.pop_data = _make(pop)
+    # ── 2) DAVE (E2EE) inbound decryption ────────────────────────────────────
+    try:
+        from davey import MediaType as _MediaType
+        _has_dave = True
+    except Exception:
+        _has_dave = False
 
-    if not found:
-        print("[DISCORD] voice_recv pop_data not found — corrupt-packet patch skipped.",
-              flush=True)
+    process = getattr(cls, "_process_packet", None)
+    if _has_dave and process is not None and not getattr(process, "_buddyq_dave", False):
+        _VoiceData = _vr_opus.VoiceData
+
+        def _process_packet(self, packet):
+            pcm = None
+
+            member = self._get_cached_member()
+            if member is None:
+                self._cached_id = self.sink.voice_client._get_id_from_ssrc(self.ssrc)  # type: ignore
+                member = self._get_cached_member()
+
+            # Decrypt DAVE frames with the connection's own session (discord.py
+            # 2.7 exposes it on the voice state). Non-E2EE calls have no session.
+            try:
+                vc = self.sink.voice_client
+                dave_session = getattr(vc._connection, "dave_session", None)
+                if (dave_session is not None and getattr(dave_session, "ready", False)
+                        and packet.decrypted_data is not None
+                        and not (hasattr(packet, "is_silence") and packet.is_silence())):
+                    if not getattr(self, "_buddyq_passthrough", False):
+                        try:
+                            dave_session.set_passthrough_mode(True, 10)
+                        except Exception:
+                            pass
+                        self._buddyq_passthrough = True
+                    if member is not None:
+                        packet.decrypted_data = dave_session.decrypt(
+                            member.id, _MediaType.audio, bytes(packet.decrypted_data))  # type: ignore
+            except Exception:
+                # Counted by callers as a dead DAVE session; emit silence.
+                self._last_seq = packet.sequence
+                self._last_ts = packet.timestamp
+                return _VoiceData(packet, None, pcm=b"")
+
+            if not self.sink.wants_opus():
+                packet, pcm = self._decode_packet(packet)
+
+            data = _VoiceData(packet, member, pcm=pcm)
+            self._last_seq = packet.sequence
+            self._last_ts = packet.timestamp
+            return data
+
+        _process_packet._buddyq_dave = True
+        cls._process_packet = _process_packet
+
+    if not _has_dave:
+        print("[DISCORD] davey not installed — DAVE/E2EE audio cannot be "
+              "decrypted (install davey).", flush=True)
 
 
 # ============================================================================
