@@ -148,9 +148,13 @@ class _RecvSink(voice_recv.AudioSink):
             if _audio_in_queue is not None and not SPEAKING.is_set():
                 _audio_in_queue.put(chunk.copy())
 
-    def want_opus(self) -> bool:
+    def wants_opus(self) -> bool:
         # Ask voice_recv to decode Opus to PCM for us.
         return False
+
+    def cleanup(self):
+        # Called by voice_recv when the sink is detached / connection closes.
+        self._buf = np.zeros(0, dtype=np.float32)
 
 
 # ============================================================================
