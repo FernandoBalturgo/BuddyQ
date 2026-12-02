@@ -220,6 +220,9 @@ def _transcribe(audio: np.ndarray):
         print(f"[STT] Transcription error: {e}", flush=True)
         return
 
+    if text:
+        print(f"[STT] Transcribed: '{text}'", flush=True)
+
     # Ignore very short results — likely noise or a single filler sound
     if not text or len(text.split()) < 2:
         return

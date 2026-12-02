@@ -114,6 +114,12 @@ def _self_user_id():
         return None
 
 
+def _rms(data: np.ndarray) -> float:
+    if len(data) == 0:
+        return 0.0
+    return float(np.sqrt(np.mean(data ** 2)))
+
+
 # ============================================================================
 # RECEIVE SINK  (Discord -> STT)
 # ============================================================================
@@ -124,8 +130,14 @@ class _RecvSink(voice_recv.AudioSink):
     def __init__(self):
         self._buf = np.zeros(0, dtype=np.float32)
         self.last_voice = time.time()
+        self._dbg_pkts = 0
+        self._dbg_last = 0.0
 
     def write(self, user, data):
+        # voice_recv hands us a VoiceData object; the decoded PCM is in .pcm.
+        # (Older/other sinks may pass raw bytes — tolerate both.)
+        pcm = getattr(data, "pcm", data)
+
         # Ignore our own playback (and any bot) to avoid self-transcription.
         uid = getattr(user, "id", None)
         if uid is None or uid == _self_user_id() or getattr(user, "bot", False):
@@ -137,9 +149,21 @@ class _RecvSink(voice_recv.AudioSink):
         if SPEAKING.is_set():
             return
 
-        mono = _to_mono_16k(data)
+        if not pcm:
+            return
+
+        mono = _to_mono_16k(pcm)
         if len(mono) == 0:
             return
+
+        if config.DISCORD_DEBUG:
+            self._dbg_pkts += 1
+            now = time.time()
+            if now - self._dbg_last >= 1.0:
+                self._dbg_last = now
+                print(f"[DISCORD RX] {self._dbg_pkts} pkts/s  rms={_rms(mono):.4f}  "
+                      f"buffer={len(self._buf)}", flush=True)
+
         self._buf = np.concatenate([self._buf, mono])
 
         while len(self._buf) >= STT_CHUNK_SAMPLES:
@@ -307,6 +331,7 @@ class BuddyBot(discord.Client):
 # ============================================================================
 
 def _monitor_loop():
+    global _dbg_last_hb
     while not _stop.is_set():
         try:
             vc = getattr(_bot, "vc", None) if _bot else None
@@ -333,6 +358,14 @@ def _monitor_loop():
                     if idle > config.DISCORD_IDLE_LEAVE_SECONDS and not busy:
                         print("[DISCORD] Idle timeout — leaving.", flush=True)
                         _leave_async()
+
+                if config.DISCORD_DEBUG:
+                    now = time.time()
+                    if now - _dbg_last_hb >= 2.0:
+                        _dbg_last_hb = now
+                        age = now - _bot.sink.last_voice
+                        print(f"[DISCORD RX] heartbeat: last voice {age:.1f}s ago  "
+                              f"playing={busy}", flush=True)
             else:
                 SPEAKING.clear()
         except Exception as e:
@@ -343,6 +376,7 @@ def _monitor_loop():
 
 
 _leaving = False
+_dbg_last_hb = 0.0
 
 def _leave_async():
     """Schedule BuddyBot._leave() once on the bot's event loop (from monitor)."""
@@ -445,6 +479,14 @@ def run():
         return
 
     _patch_voice_recv_opus()
+
+    # Silence the harmless per-packet INFO chatter (RTCP sender reports, "WS
+    # payload has extra keys", "unknown ssrc"). Errors still surface.
+    import logging
+    logging.getLogger("discord.ext.voice_recv").setLevel(logging.WARNING)
+
+    if config.DISCORD_DEBUG:
+        print("[DISCORD] Debug diagnostics ON (DISCORD_DEBUG=true).", flush=True)
 
     threading.Thread(target=_monitor_loop, daemon=True, name="DiscordMonitor").start()
 

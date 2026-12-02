@@ -286,6 +286,10 @@ DISCORD_PREFIX = os.environ.get("DISCORD_PREFIX", "!").strip() or "!"
 # auto-leave on silence (it still leaves when the channel becomes empty).
 DISCORD_IDLE_LEAVE_SECONDS = _env_int("DISCORD_IDLE_LEAVE_SECONDS", 300)
 
+# Verbose Discord receive diagnostics: logs incoming audio level, STT transcripts,
+# and a "no audio" heartbeat so you can see whether your voice is being received.
+DISCORD_DEBUG = _env_bool("DISCORD_DEBUG", False)
+
 
 # ============================================================================
 # PRIVACY — LOOPBACK CHECK

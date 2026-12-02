@@ -493,6 +493,7 @@ def _call_llm(prompt: str, tts_queue: Queue) -> str:
     _in_think_block = False   # track if we're inside a <think>...</think> block
 
     try:
+        print(f"[LLM] Calling {MODEL_NAME} ...", flush=True)
         stream = llm.chat.completions.create(
             model=MODEL_NAME,
             messages=messages,
