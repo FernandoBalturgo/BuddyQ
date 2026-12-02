@@ -174,8 +174,9 @@ WHISPER_THREADS = 4       # match physical core count (i7-6700HQ = 4)
 WHISPER_LANGUAGE = os.environ.get("WHISPER_LANGUAGE", "").strip()
 
 # Run Whisper's built-in (Silero) VAD filter on top of the RMS state machine.
-# Default on; set false if it discards valid speech (empty transcripts).
-WHISPER_VAD_FILTER = _env_bool("WHISPER_VAD_FILTER", True)
+# Default OFF: the RMS state machine already gates speech, and Silero can
+# discard clear speech (empty/garbled transcripts). Enable only if needed.
+WHISPER_VAD_FILTER = _env_bool("WHISPER_VAD_FILTER", False)
 
 # ============================================================================
 # LLM

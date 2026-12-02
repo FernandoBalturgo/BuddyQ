@@ -254,7 +254,7 @@ def _transcribe(audio: np.ndarray):
     try:
         segments, _ = _model.transcribe(
             audio,
-            beam_size=1,
+            beam_size=5,
             language=lang,
             vad_filter=config.WHISPER_VAD_FILTER,
         )

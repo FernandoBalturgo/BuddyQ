@@ -349,6 +349,9 @@ def _monitor_loop():
             if vc is not None and vc.is_connected():
                 # Honour stop/cancel: flush queued audio.
                 if _interrupt_event is not None and _interrupt_event.is_set():
+                    if config.DISCORD_DEBUG:
+                        print("[DISCORD] Interrupt event set — draining playback.",
+                              flush=True)
                     _drain(_play_queue)
                     _interrupt_event.clear()
 
